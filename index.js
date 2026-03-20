@@ -28,10 +28,13 @@ function setSessionName(cwd, name) {
   // Create global mailbox dirs
   const qDir = path.join(SHARE_ROOT, name, 'questions');
   const aDir = path.join(SHARE_ROOT, name, 'answers');
+  const qDoneDir = path.join(SHARE_ROOT, name, 'questions.done');
+  const aDoneDir = path.join(SHARE_ROOT, name, 'answers.done');
+  
   if (!fs.existsSync(qDir)) fs.mkdirSync(qDir, { recursive: true });
   if (!fs.existsSync(aDir)) fs.mkdirSync(aDir, { recursive: true });
-  if (!fs.existsSync(path.join(qDir, 'done'))) fs.mkdirSync(path.join(qDir, 'done'), { recursive: true });
-  if (!fs.existsSync(path.join(aDir, 'done'))) fs.mkdirSync(path.join(aDir, 'done'), { recursive: true });
+  if (!fs.existsSync(qDoneDir)) fs.mkdirSync(qDoneDir, { recursive: true });
+  if (!fs.existsSync(aDoneDir)) fs.mkdirSync(aDoneDir, { recursive: true });
 }
 
 function main() {
@@ -64,10 +67,13 @@ function main() {
       const sessions = fs.readdirSync(SHARE_ROOT).filter(f => !f.startsWith('.'));
       let listMsg = "📡 Current Shared Sessions:\n";
       sessions.forEach(s => {
-        const qCount = fs.existsSync(path.join(SHARE_ROOT, s, 'questions')) ? fs.readdirSync(path.join(SHARE_ROOT, s, 'questions')).length : 0;
-        const aCount = fs.existsSync(path.join(SHARE_ROOT, s, 'answers')) ? fs.readdirSync(path.join(SHARE_ROOT, s, 'answers')).length : 0;
+        const qCount = fs.existsSync(path.join(SHARE_ROOT, s, 'questions')) ? fs.readdirSync(path.join(SHARE_ROOT, s, 'questions')).filter(f => f.endsWith('.md')).length : 0;
+        const aCount = fs.existsSync(path.join(SHARE_ROOT, s, 'answers')) ? fs.readdirSync(path.join(SHARE_ROOT, s, 'answers')).filter(f => f.endsWith('.md')).length : 0;
+        const qDoneCount = fs.existsSync(path.join(SHARE_ROOT, s, 'questions.done')) ? fs.readdirSync(path.join(SHARE_ROOT, s, 'questions.done')).filter(f => f.endsWith('.md')).length : 0;
+        const aDoneCount = fs.existsSync(path.join(SHARE_ROOT, s, 'answers.done')) ? fs.readdirSync(path.join(SHARE_ROOT, s, 'answers.done')).filter(f => f.endsWith('.md')).length : 0;
+        
         const currentMarker = (s === myName) ? " (current)" : "";
-        listMsg += `  - ${s}${currentMarker} [Questions: ${qCount} | Answers: ${aCount}]\n`;
+        listMsg += `  - ${s}${currentMarker} [Q: ${qCount} (+${qDoneCount} done) | A: ${aCount} (+${aDoneCount} done)]\n`;
       });
       output = {
         decision: "deny",
@@ -141,7 +147,7 @@ function main() {
               const aContent = fs.readFileSync(path.join(aDir, aFile), 'utf8');
               injected += `\n\n[INCOMING ANSWER from ${aFile}]:\n${aContent}`;
               // Archive answer
-              const doneDir = path.join(aDir, 'done');
+              const doneDir = path.join(SHARE_ROOT, myName, 'answers.done');
               if (!fs.existsSync(doneDir)) fs.mkdirSync(doneDir, { recursive: true });
               fs.renameSync(path.join(aDir, aFile), path.join(doneDir, aFile));
             });
@@ -187,11 +193,11 @@ function main() {
       fs.writeFileSync(path.join(targetDir, `reply-to-${qFile}`), answer);
       
       // Archive the original question
-      const qDir = path.join(SHARE_ROOT, myName, 'questions');
-      const doneDir = path.join(qDir, 'done');
+      const doneDir = path.join(SHARE_ROOT, myName, 'questions.done');
       if (!fs.existsSync(doneDir)) fs.mkdirSync(doneDir, { recursive: true });
-      if (fs.existsSync(path.join(qDir, qFile))) {
-        fs.renameSync(path.join(qDir, qFile), path.join(doneDir, qFile));
+      const qPath = path.join(SHARE_ROOT, myName, 'questions', qFile);
+      if (fs.existsSync(qPath)) {
+        fs.renameSync(qPath, path.join(doneDir, qFile));
       }
       
       log(`Answer sent to ${senderName} for ${qFile}`);

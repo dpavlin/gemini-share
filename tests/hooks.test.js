@@ -77,10 +77,10 @@ function test() {
       prompt: `${syn} list`
     };
     const listOutput = runHook(listInput);
-    if (listOutput.decision === "deny" && listOutput.systemMessage.includes(SESSION_NAME)) {
+    if (listOutput.decision === "deny" && listOutput.systemMessage.includes(`${SESSION_NAME} (current) [Q: 0 (+0 done) | A: 0 (+0 done)]`)) {
       console.log(`PASS: ${syn} list intercepted locally.`);
     } else {
-      throw new Error(`FAIL: ${syn} list failed interception.`);
+      throw new Error(`FAIL: ${syn} list failed interception. Output: ${JSON.stringify(listOutput)}`);
     }
   }
 
@@ -116,8 +116,8 @@ function test() {
   };
   runHook(ansInput);
 
-  if (fs.existsSync(path.join(myQDir, 'done', mockQFile))) {
-    console.log('PASS: Answered question moved to questions/done.');
+  if (fs.existsSync(path.join(TEST_SHARE_ROOT, SESSION_NAME, 'questions.done', mockQFile))) {
+    console.log('PASS: Answered question moved to questions.done.');
   } else {
     throw new Error('FAIL: Answered question was not archived.');
   }
@@ -150,7 +150,7 @@ function test() {
   };
   const recvOutput = runHook(recvInput);
   if (recvOutput.hookSpecificOutput.additionalContext.includes('I have the answer') && 
-      fs.existsSync(path.join(myADir, 'done', notifyAFile))) {
+      fs.existsSync(path.join(TEST_SHARE_ROOT, SESSION_NAME, 'answers.done', notifyAFile))) {
     console.log('PASS: Answer received, injected, and archived.');
   } else {
     throw new Error('FAIL: Answer reception or archival failed.');

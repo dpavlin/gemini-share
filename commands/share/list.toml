@@ -1,6 +1,0 @@
-description = "List all registered sessions and pending message counts"
-prompt = """
-1. Use `list_directory` on `~/.gemini/share/` to find registered sessions.
-2. For each session found, use `list_directory` on its `questions/` and `answers/` subdirectories to count the pending files.
-3. Provide a clear summary of the overall network state.
-"""

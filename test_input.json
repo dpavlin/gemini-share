@@ -1,0 +1,5 @@
+{
+  "hook_event_name": "BeforeAgent",
+  "session_id": "manual-test-session",
+  "prompt": "/share list"
+}

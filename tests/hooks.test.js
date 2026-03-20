@@ -47,10 +47,10 @@ function test() {
     prompt: '/share list'
   };
   const listOutput = runHook(listInput);
-  if (listOutput.decision === "deny" && listOutput.systemMessage.includes('Current Shared Sessions')) {
-    console.log('PASS: List processed locally.');
+  if (listOutput.decision === "deny" && listOutput.systemMessage.includes('meraki (current)')) {
+    console.log('PASS: List processed locally with (current) marker.');
   } else {
-    console.log('FAIL: List failed. Output:', listOutput);
+    console.log('FAIL: List failed or missing marker. Output:', listOutput);
   }
 
   console.log('--- Testing AfterAgent (File Writing) ---');

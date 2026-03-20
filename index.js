@@ -63,7 +63,8 @@ function main() {
       sessions.forEach(s => {
         const qCount = fs.existsSync(path.join(SHARE_ROOT, s, 'questions')) ? fs.readdirSync(path.join(SHARE_ROOT, s, 'questions')).length : 0;
         const aCount = fs.existsSync(path.join(SHARE_ROOT, s, 'answers')) ? fs.readdirSync(path.join(SHARE_ROOT, s, 'answers')).length : 0;
-        listMsg += `  - ${s} [Questions: ${qCount} | Answers: ${aCount}]\n`;
+        const currentMarker = (s === myName) ? " (current)" : "";
+        listMsg += `  - ${s}${currentMarker} [Questions: ${qCount} | Answers: ${aCount}]\n`;
       });
       output = {
         decision: "deny",

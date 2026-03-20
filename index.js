@@ -57,7 +57,7 @@ function main() {
   log(`Event: ${event} | CWD: ${cwd} | RegisteredName: ${myName}`);
 
   if (event === 'BeforeAgent') {
-    const prompt = input.prompt.trim();
+    const prompt = (input.prompt || "").trim();
     const regMatch = prompt.match(/^\/share[:\s]+register\s+(\S+)/i);
     const listMatch = prompt.match(/^\/share[:\s]*list/i);
     const askMatch = prompt.match(/^\/share[:\s]+ask\s+(\S+)\s+([\s\S]*)/i);
@@ -216,7 +216,12 @@ function main() {
       }
 
       // Check for incoming answers (Manual OR Smart receive)
-      const isSmartReceive = baseMatch && !fs.readdirSync(qDir).filter(f => f.endsWith('.md')).length > 0;
+      let isSmartReceive = false;
+      if (baseMatch) {
+          const qDirExists = fs.existsSync(qDir);
+          const qCount = qDirExists ? fs.readdirSync(qDir).filter(f => f.endsWith('.md')).length : 0;
+          isSmartReceive = qCount === 0;
+      }
       if (prompt.match(/^\/share[:\s]+receive/i) || isSmartReceive) {
           const aDir = path.join(SHARE_ROOT, myName, 'answers');
           if (fs.existsSync(aDir)) {
@@ -244,8 +249,8 @@ function main() {
   } 
   
   else if (event === 'AfterAgent') {
-    const response = input.prompt_response;
-    const originalPrompt = input.prompt;
+    const response = input.prompt_response || "";
+    const originalPrompt = input.prompt || "";
     const askMatch = originalPrompt.match(/^\/share[:\s]+ask\s+(\S+)/i);
     
     // 1. Process /share ask (Ship ENTIRE response)

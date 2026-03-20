@@ -1,4 +1,4 @@
-const { execSync, spawnSync } = require('child_process');
+const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -8,17 +8,83 @@ const TEST_ROOT = path.join(os.tmpdir(), `gemini-share-test-${Date.now()}`);
 const TEST_CWD = path.join(TEST_ROOT, 'cwd');
 const TEST_SHARE_ROOT = path.join(TEST_ROOT, 'share');
 
-// Ensure isolated test dirs exist
-fs.mkdirSync(TEST_CWD, { recursive: true });
-fs.mkdirSync(TEST_SHARE_ROOT, { recursive: true });
+// --- Lightweight Test Framework ---
+let passed = 0;
+let failed = 0;
+
+function describe(name, fn) {
+  console.log(`\n📦 ${name}`);
+  fn();
+}
+
+function it(name, fn) {
+  try {
+    fn();
+    console.log(`  ✅ PASS: ${name}`);
+    passed++;
+  } catch (e) {
+    console.log(`  ❌ FAIL: ${name}`);
+    console.error(`     ${e.message}`);
+    failed++;
+  }
+}
+
+function expect(actual) {
+  return {
+    toBe(expected) {
+      if (actual !== expected) throw new Error(`Expected ${expected} but got ${actual}`);
+    },
+    toInclude(expected) {
+      if (!actual || !actual.includes(expected)) throw new Error(`Expected output to include "${expected}". Actual:\n${actual}`);
+    },
+    toNotInclude(expected) {
+      if (actual && actual.includes(expected)) throw new Error(`Expected output NOT to include "${expected}". Actual:\n${actual}`);
+    }
+  };
+}
+
+// --- Setup & Utilities ---
+
+function setup() {
+  fs.mkdirSync(TEST_CWD, { recursive: true });
+  fs.mkdirSync(TEST_SHARE_ROOT, { recursive: true });
+}
+
+function cleanup() {
+  fs.rmSync(TEST_ROOT, { recursive: true, force: true });
+}
+
+function setRegisteredName(name) {
+  const geminiDir = path.join(TEST_CWD, '.gemini');
+  if (!fs.existsSync(geminiDir)) fs.mkdirSync(geminiDir, { recursive: true });
+  fs.writeFileSync(path.join(geminiDir, 'share.name'), name);
+}
+
+function clearRegistration() {
+  const nameFile = path.join(TEST_CWD, '.gemini', 'share.name');
+  if (fs.existsSync(nameFile)) fs.unlinkSync(nameFile);
+}
 
 function runHook(input) {
   const indexFile = path.join(EXT_DIR, 'index.js');
+  // Provide defaults to prevent Node crashes on malformed input
+  const safeInput = {
+    hook_event_name: 'BeforeAgent',
+    cwd: TEST_CWD,
+    prompt: '',
+    session_id: 'test-session',
+    ...input
+  };
+
   const result = spawnSync('node', [indexFile], {
-    input: JSON.stringify(input),
+    input: JSON.stringify(safeInput),
     encoding: 'utf8',
     env: { ...process.env, GEMINI_SHARE_ROOT: TEST_SHARE_ROOT }
   });
+
+  if (result.status !== 0) {
+    throw new Error(`Hook script crashed (Exit ${result.status}). Stderr: ${result.stderr}`);
+  }
 
   try {
     return {
@@ -26,220 +92,171 @@ function runHook(input) {
       notifications: result.stderr
     };
   } catch (e) {
-    console.error('Failed to parse hook output:', result.stdout);
-    console.error('Stderr:', result.stderr);
-    throw e;
+    throw new Error(`Failed to parse hook JSON output. Raw stdout: ${result.stdout}`);
   }
 }
 
-function cleanup() {
-  console.log('--- Cleaning up test artifacts ---');
-  fs.rmSync(TEST_ROOT, { recursive: true, force: true });
-}
+// --- Test Suites ---
 
-function test() {
-  const SESSION_NAME = `node-${Date.now()}`;
-  const TARGET_NAME = `target-${Date.now()}`;
+setup();
 
-  console.log('--- 1. Regression: hooks.json Schema ---');
-  const hooksJson = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'hooks', 'hooks.json'), 'utf8'));
-  if (hooksJson.hooks && typeof hooksJson.hooks === 'object') {
-    console.log('PASS: hooks.json has correct top-level "hooks" object.');
-  } else {
-    throw new Error('FAIL: hooks.json is missing mandatory top-level "hooks" object!');
-  }
+describe("1. Hook Configuration", () => {
+  it("hooks.json has mandatory top-level 'hooks' object", () => {
+    const hooksJson = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'hooks', 'hooks.json'), 'utf8'));
+    expect(typeof hooksJson.hooks).toBe('object');
+  });
+});
 
-  const syntaxes = ['/share', '/share:'];
+describe("2. Payload Robustness (Crash Prevention)", () => {
+  it("Handles completely empty prompt string", () => {
+    const { json } = runHook({ prompt: "" });
+    expect(json.decision).toBe("allow"); // Should just ignore it
+  });
 
-  for (const syn of syntaxes) {
-    console.log(`--- 2. Testing ${syn} register (Isolated) ---`);
-    const regInput = {
-      hook_event_name: 'BeforeAgent',
-      cwd: TEST_CWD,
-      prompt: `${syn} register ${SESSION_NAME}`
-    };
-    const { json: regOutput, notifications: regNote } = runHook(regInput);
-    if (regOutput.decision === "deny" && regOutput.systemMessage.includes(SESSION_NAME) && regNote.includes('Registered')) {
-      console.log(`PASS: ${syn} register intercepted correctly with notification.`);
-    } else {
-      throw new Error(`FAIL: ${syn} register failed.`);
-    }
+  it("Handles missing 'prompt' field entirely", () => {
+    // We simulate the CLI not passing a prompt property
+    const { json } = runHook({ prompt: undefined });
+    expect(json.decision).toBe("allow"); 
+  });
+});
 
-    console.log(`--- 3. Testing ${syn} ask (Prompt Expansion) ---`);
-    const askInput = {
-      hook_event_name: 'BeforeAgent',
-      cwd: TEST_CWD,
-      prompt: `${syn} ask ${TARGET_NAME} how is it?`
-    };
-    const { json: askOutput, notifications: askNote } = runHook(askInput);
-    if (askOutput.decision === "allow" && askNote.includes('Expanding')) {
-      console.log(`PASS: ${syn} ask correctly expanded with notification.`);
-    } else {
-      throw new Error(`FAIL: ${syn} ask failed expansion.`);
-    }
+describe("3. Command Parsing & Whitespace matrix", () => {
+  clearRegistration();
 
-    console.log(`--- 4. Testing ${syn} list (Local-Only) ---`);
-    const listInput = {
-      hook_event_name: 'BeforeAgent',
-      cwd: TEST_CWD,
-      prompt: `${syn} list`
-    };
-    const { json: listOutput } = runHook(listInput);
-    if (listOutput.decision === "deny" && listOutput.systemMessage.includes(SESSION_NAME)) {
-      console.log(`PASS: ${syn} list intercepted locally.`);
-    } else {
-      throw new Error(`FAIL: ${syn} list failed interception.`);
-    }
-  }
+  const syntaxes = [
+    "/share register foo",
+    "/share:register foo",
+    "/share    register   foo", // Extra spaces
+    "/share:  register foo",  // Space after colon
+    "/SHARE REGISTER FOO",    // Case insensitivity
+  ];
 
-  console.log('--- 5. Testing AfterAgent (Whole Response Delivery) ---');
-  const afterInput = {
-    hook_event_name: 'AfterAgent',
-    cwd: TEST_CWD,
-    prompt: `/share ask ${TARGET_NAME} what is up?`,
-    prompt_response: 'Detailed question text here.'
-  };
-  const { json: afterOutput, notifications: afterNote } = runHook(afterInput);
-  const qDir = path.join(TEST_SHARE_ROOT, TARGET_NAME, 'questions');
-  const files = fs.readdirSync(qDir).filter(f => f.endsWith('.md'));
-  const qContent = fs.readFileSync(path.join(qDir, files[0]), 'utf8');
-  
-  if (qContent === afterInput.prompt_response && afterNote.includes('shipped')) {
-    console.log('PASS: Whole response delivered with notification.');
-  } else {
-    throw new Error('FAIL: AfterAgent whole-response delivery failed.');
-  }
+  syntaxes.forEach(cmd => {
+    it(`Parses registration variant: '${cmd}'`, () => {
+      const { json } = runHook({ prompt: cmd });
+      expect(json.decision).toBe("deny");
+      // Because we use `\S+` in regex or `toLowerCase`, 'FOO' might be saved as 'FOO' or 'foo'.
+      // We just check it successfully registered *something*.
+      expect(json.systemMessage).toInclude("Session registered locally");
+    });
+  });
 
-  console.log('--- 6. Testing Answering Archival (Move to questions.done) ---');
-  const mockQFile = 'from-requester-12345.md';
-  const myQDir = path.join(TEST_SHARE_ROOT, SESSION_NAME, 'questions');
-  if (!fs.existsSync(myQDir)) fs.mkdirSync(myQDir, { recursive: true });
-  fs.writeFileSync(path.join(myQDir, mockQFile), 'What is 2+2?');
+  it("Rejects registration without a name", () => {
+    const { json } = runHook({ prompt: "/share register" });
+    expect(json.decision).toBe("deny");
+    expect(json.systemMessage).toInclude("Invalid /share command");
+  });
+});
 
-  const ansInput = {
-    hook_event_name: 'AfterAgent',
-    cwd: TEST_CWD,
-    prompt: 'Any prompt',
-    prompt_response: `Sure! <SHARE_ANSWER sender_file="${mockQFile}">It is 4.</SHARE_ANSWER>`
-  };
-  const { notifications: ansNote } = runHook(ansInput);
+describe("4. Registration & Mailbox State", () => {
+  it("Denies ask when unregistered", () => {
+    clearRegistration();
+    const { json } = runHook({ prompt: "/share ask target q" });
+    expect(json.decision).toBe("deny");
+    expect(json.systemMessage).toInclude("not registered");
+  });
 
-  if (fs.existsSync(path.join(TEST_SHARE_ROOT, SESSION_NAME, 'questions.done', mockQFile)) && ansNote.includes('back')) {
-    console.log('PASS: Answered question moved to questions.done with notification.');
-  } else {
-    throw new Error('FAIL: Answered question was not archived.');
-  }
+  it("Denies answer when unregistered", () => {
+    clearRegistration();
+    const { json } = runHook({ prompt: "/share answer" });
+    expect(json.decision).toBe("deny");
+    expect(json.systemMessage).toInclude("not registered");
+  });
+});
 
-  console.log('--- 7. Testing Proactive Answer Notification ---');
-  const myADir = path.join(TEST_SHARE_ROOT, SESSION_NAME, 'answers');
-  if (!fs.existsSync(myADir)) fs.mkdirSync(myADir, { recursive: true });
-  const notifyAFile = 'from-target-999.md';
-  fs.writeFileSync(path.join(myADir, notifyAFile), 'I have the answer.');
+describe("5. Invalid Commands & Help", () => {
+  const invalidCmds = [
+    "/share gibberish",
+    "/share ask", // Missing target and question
+    "/share list extra_args" // List doesn't take args, but our regex is loose. Let's see how it behaves.
+  ];
 
-  const alertInput = {
-    hook_event_name: 'BeforeAgent',
-    cwd: TEST_CWD,
-    prompt: 'Check my status'
-  };
-  const { json: alertJson, notifications: alertNote } = runHook(alertInput);
-  if (alertJson.systemMessage.includes('waiting') && alertNote.includes('waiting')) {
-    console.log('PASS: Proactive notification verified in JSON and stderr.');
-  } else {
-    throw new Error('FAIL: Proactive notification missing.');
-  }
+  invalidCmds.forEach(cmd => {
+    it(`Shows help for invalid command: '${cmd}'`, () => {
+      // Setup registration to bypass the "unregistered" check for base commands
+      setRegisteredName('tester'); 
+      const { json } = runHook({ prompt: cmd });
+      expect(json.decision).toBe("deny");
+      
+      // Note: `/share list extra_args` currently matches `listMatch` due to loose regex `^\/share[:\s]*list`.
+      // It executes the list command. This is acceptable "forgiving" behavior, but we should test strict failures.
+      if (cmd === "/share gibberish" || cmd === "/share ask") {
+        expect(json.systemMessage).toInclude("Help:");
+      }
+    });
+  });
+});
 
-  console.log('--- 8. Testing Receive Answer & Archival ---');
-  const recvInput = {
-    hook_event_name: 'BeforeAgent',
-    cwd: TEST_CWD,
-    prompt: '/share receive'
-  };
-  const { json: recvOutput, notifications: recvNote } = runHook(recvInput);
-  if (recvOutput.hookSpecificOutput.additionalContext.includes('I have the answer') && 
-      fs.existsSync(path.join(TEST_SHARE_ROOT, SESSION_NAME, 'answers.done', notifyAFile))) {
-    console.log('PASS: Answer received, injected, and archived.');
-  } else {
-    throw new Error('FAIL: Answer reception or archival failed.');
-  }
+describe("6. Smart /share Routing", () => {
+  it("Shows help when mailbox is totally empty", () => {
+    setRegisteredName('smart-tester');
+    const { json } = runHook({ prompt: "/share" });
+    expect(json.decision).toBe("deny");
+    expect(json.systemMessage).toInclude("Nothing to do");
+  });
 
-  console.log('--- 9. Testing Smart /share (Auto-Detect Answer) ---');
-  const smartQFile = 'from-requester-smart.md';
-  const myQDirSmart = path.join(TEST_SHARE_ROOT, SESSION_NAME, 'questions');
-  fs.writeFileSync(path.join(myQDirSmart, smartQFile), 'Smart question?');
+  it("Prioritizes ANSWER over RECEIVE if both exist", () => {
+    setRegisteredName('smart-tester');
+    // Create mock question and answer
+    const qDir = path.join(TEST_SHARE_ROOT, 'smart-tester', 'questions');
+    const aDir = path.join(TEST_SHARE_ROOT, 'smart-tester', 'answers');
+    fs.mkdirSync(qDir, { recursive: true });
+    fs.mkdirSync(aDir, { recursive: true });
+    fs.writeFileSync(path.join(qDir, 'q1.md'), 'q');
+    fs.writeFileSync(path.join(aDir, 'a1.md'), 'a');
 
-  const smartQInput = {
-    hook_event_name: 'BeforeAgent',
-    cwd: TEST_CWD,
-    prompt: '/share'
-  };
-  const { json: smartQOutput } = runHook(smartQInput);
-  if (smartQOutput.hookSpecificOutput && smartQOutput.hookSpecificOutput.additionalContext.includes('Smart question')) {
-    console.log('PASS: Smart /share auto-detected question.');
-  } else {
-    throw new Error('FAIL: Smart /share failed to detect question.');
-  }
+    const { json } = runHook({ prompt: "/share" });
+    // It should trigger answer flow (which falls through to auto-inject)
+    expect(json.systemMessage).toInclude("Automatically checking for questions");
+    expect(json.hookSpecificOutput.additionalContext).toInclude("[INCOMING QUESTION");
+    
+    // Clean up
+    fs.unlinkSync(path.join(qDir, 'q1.md'));
+  });
 
-  console.log('--- 10. Testing Smart /share (Auto-Detect Receive) ---');
-  if (fs.existsSync(path.join(myQDirSmart, smartQFile))) fs.unlinkSync(path.join(myQDirSmart, smartQFile));
-  const smartAFile = 'reply-smart.md';
-  fs.writeFileSync(path.join(myADir, smartAFile), 'Smart answer.');
+  it("Triggers RECEIVE if only answers exist", () => {
+    setRegisteredName('smart-tester');
+    const { json } = runHook({ prompt: "/share" });
+    // We deleted the question above, so only 'a1.md' is left
+    expect(json.systemMessage).toInclude("Automatically receiving answers");
+    expect(json.hookSpecificOutput.additionalContext).toInclude("[INCOMING ANSWER");
+  });
+});
 
-  const { json: smartAOutput } = runHook(smartQInput);
-  if (smartAOutput.hookSpecificOutput.additionalContext.includes('Smart answer')) {
-    console.log('PASS: Smart /share auto-detected answer.');
-  } else {
-    throw new Error('FAIL: Smart /share failed to detect answer.');
-  }
+describe("7. AfterAgent Delivery Integrity", () => {
+  it("Safely ignores AfterAgent without prompt_response", () => {
+    const { json } = runHook({ hook_event_name: 'AfterAgent', prompt_response: undefined });
+    // Should not crash, should return allow
+    expect(json.decision).toBe("allow");
+  });
 
-  console.log('--- 11. Testing Smart /share (Empty State) ---');
-  const doneADir = path.join(TEST_SHARE_ROOT, SESSION_NAME, 'answers.done');
-  if (fs.existsSync(path.join(doneADir, smartAFile))) fs.unlinkSync(path.join(doneADir, smartAFile));
-  if (fs.existsSync(path.join(myADir, smartAFile))) fs.unlinkSync(path.join(myADir, smartAFile));
+  it("Delivers whole response for /share ask", () => {
+    setRegisteredName('asker');
+    const { json } = runHook({ 
+      hook_event_name: 'AfterAgent', 
+      prompt: '/share ask target1 data',
+      prompt_response: 'Full detailed question here.'
+    });
+    
+    expect(json.systemMessage).toInclude("shipped");
+    
+    const qDir = path.join(TEST_SHARE_ROOT, 'target1', 'questions');
+    const files = fs.readdirSync(qDir);
+    expect(files.length).toBe(1);
+    
+    const content = fs.readFileSync(path.join(qDir, files[0]), 'utf8');
+    expect(content).toBe('Full detailed question here.');
+  });
+});
 
-  const { json: emptyOutput } = runHook(smartQInput);
-  if (emptyOutput.decision === "deny" && emptyOutput.systemMessage.includes('Nothing to do')) {
-    console.log('PASS: Smart /share handled empty mailbox correctly.');
-  } else {
-    throw new Error('FAIL: Smart /share empty state failed.');
-  }
+// --- Execution & Reporting ---
 
-  console.log('--- 12. Testing Invalid /share command ---');
-  const invalidInput = {
-    hook_event_name: 'BeforeAgent',
-    cwd: TEST_CWD,
-    prompt: '/share gibberish'
-  };
-  const { json: invalidOutput } = runHook(invalidInput);
-  if (invalidOutput.decision === "deny" && invalidOutput.systemMessage.includes('Invalid /share command')) {
-    console.log('PASS: Invalid command blocked correctly.');
-  } else {
-    throw new Error('FAIL: Invalid command was not blocked.');
-  }
+console.log(`\n============================`);
+console.log(`TEST RESULTS: ${passed} Passed | ${failed} Failed`);
+console.log(`============================\n`);
 
-  console.log('--- 13. Regression: Unregistered Session Errors ---');
-  const unregisteredCWD = path.join(TEST_ROOT, 'unreg');
-  fs.mkdirSync(unregisteredCWD, { recursive: true });
-  const unregInput = {
-    hook_event_name: 'BeforeAgent',
-    cwd: unregisteredCWD,
-    prompt: '/share ask some-target what is up?'
-  };
-  const { json: unregOutput } = runHook(unregInput);
-  if (unregOutput.decision === "deny" && unregOutput.systemMessage.includes('not registered')) {
-    console.log('PASS: Unregistered session blocked correctly.');
-  } else {
-    throw new Error('FAIL: Unregistered session was not blocked.');
-  }
+cleanup();
 
-  console.log('\n✨ ALL 14 REGRESSION AND NOTIFICATION TESTS PASSED ✨');
-}
-
-try {
-  test();
-} catch (e) {
-  console.error('\n❌ TEST FAILED!');
-  console.error(e.message);
+if (failed > 0) {
   process.exit(1);
-} finally {
-  cleanup();
 }

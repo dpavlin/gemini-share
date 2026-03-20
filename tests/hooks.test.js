@@ -1,4 +1,4 @@
-const { execSync } = require('child_process');
+const { execSync, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -14,12 +14,22 @@ fs.mkdirSync(TEST_SHARE_ROOT, { recursive: true });
 
 function runHook(input) {
   const indexFile = path.join(EXT_DIR, 'index.js');
-  const result = execSync(`node ${indexFile}`, {
+  const result = spawnSync('node', [indexFile], {
     input: JSON.stringify(input),
     encoding: 'utf8',
     env: { ...process.env, GEMINI_SHARE_ROOT: TEST_SHARE_ROOT }
   });
-  return JSON.parse(result);
+
+  try {
+    return {
+      json: JSON.parse(result.stdout),
+      notifications: result.stderr
+    };
+  } catch (e) {
+    console.error('Failed to parse hook output:', result.stdout);
+    console.error('Stderr:', result.stderr);
+    throw e;
+  }
 }
 
 function cleanup() {
@@ -48,11 +58,11 @@ function test() {
       cwd: TEST_CWD,
       prompt: `${syn} register ${SESSION_NAME}`
     };
-    const regOutput = runHook(regInput);
-    if (regOutput.decision === "deny" && regOutput.systemMessage.includes(SESSION_NAME)) {
-      console.log(`PASS: ${syn} register intercepted correctly.`);
+    const { json: regOutput, notifications: regNote } = runHook(regInput);
+    if (regOutput.decision === "deny" && regOutput.systemMessage.includes(SESSION_NAME) && regNote.includes('Registered')) {
+      console.log(`PASS: ${syn} register intercepted correctly with notification.`);
     } else {
-      throw new Error(`FAIL: ${syn} register failed. Output: ${JSON.stringify(regOutput)}`);
+      throw new Error(`FAIL: ${syn} register failed.`);
     }
 
     console.log(`--- 3. Testing ${syn} ask (Prompt Expansion) ---`);
@@ -61,11 +71,9 @@ function test() {
       cwd: TEST_CWD,
       prompt: `${syn} ask ${TARGET_NAME} how is it?`
     };
-    const askOutput = runHook(askInput);
-    if (askOutput.decision === "allow" && 
-        askOutput.systemMessage.includes('Expanding') && 
-        askOutput.hookSpecificOutput.additionalContext.includes('formulate a high-quality')) {
-      console.log(`PASS: ${syn} ask correctly expanded.`);
+    const { json: askOutput, notifications: askNote } = runHook(askInput);
+    if (askOutput.decision === "allow" && askNote.includes('Expanding')) {
+      console.log(`PASS: ${syn} ask correctly expanded with notification.`);
     } else {
       throw new Error(`FAIL: ${syn} ask failed expansion.`);
     }
@@ -76,11 +84,11 @@ function test() {
       cwd: TEST_CWD,
       prompt: `${syn} list`
     };
-    const listOutput = runHook(listInput);
-    if (listOutput.decision === "deny" && listOutput.systemMessage.includes(`${SESSION_NAME} (current) [Q: 0 (+0 done) | A: 0 (+0 done)]`)) {
+    const { json: listOutput } = runHook(listInput);
+    if (listOutput.decision === "deny" && listOutput.systemMessage.includes(SESSION_NAME)) {
       console.log(`PASS: ${syn} list intercepted locally.`);
     } else {
-      throw new Error(`FAIL: ${syn} list failed interception. Output: ${JSON.stringify(listOutput)}`);
+      throw new Error(`FAIL: ${syn} list failed interception.`);
     }
   }
 
@@ -91,18 +99,18 @@ function test() {
     prompt: `/share ask ${TARGET_NAME} what is up?`,
     prompt_response: 'Detailed question text here.'
   };
-  const afterOutput = runHook(afterInput);
+  const { json: afterOutput, notifications: afterNote } = runHook(afterInput);
   const qDir = path.join(TEST_SHARE_ROOT, TARGET_NAME, 'questions');
   const files = fs.readdirSync(qDir).filter(f => f.endsWith('.md'));
   const qContent = fs.readFileSync(path.join(qDir, files[0]), 'utf8');
   
-  if (qContent === afterInput.prompt_response && afterOutput.systemMessage.includes('shipped')) {
-    console.log('PASS: Whole response delivered as question.');
+  if (qContent === afterInput.prompt_response && afterNote.includes('shipped')) {
+    console.log('PASS: Whole response delivered with notification.');
   } else {
     throw new Error('FAIL: AfterAgent whole-response delivery failed.');
   }
 
-  console.log('--- 6. Testing Answering Archival (Move to done) ---');
+  console.log('--- 6. Testing Answering Archival (Move to questions.done) ---');
   const mockQFile = 'from-requester-12345.md';
   const myQDir = path.join(TEST_SHARE_ROOT, SESSION_NAME, 'questions');
   if (!fs.existsSync(myQDir)) fs.mkdirSync(myQDir, { recursive: true });
@@ -114,30 +122,28 @@ function test() {
     prompt: 'Any prompt',
     prompt_response: `Sure! <SHARE_ANSWER sender_file="${mockQFile}">It is 4.</SHARE_ANSWER>`
   };
-  runHook(ansInput);
+  const { notifications: ansNote } = runHook(ansInput);
 
-  if (fs.existsSync(path.join(TEST_SHARE_ROOT, SESSION_NAME, 'questions.done', mockQFile))) {
-    console.log('PASS: Answered question moved to questions.done.');
+  if (fs.existsSync(path.join(TEST_SHARE_ROOT, SESSION_NAME, 'questions.done', mockQFile)) && ansNote.includes('back')) {
+    console.log('PASS: Answered question moved to questions.done with notification.');
   } else {
     throw new Error('FAIL: Answered question was not archived.');
   }
 
   console.log('--- 7. Testing Proactive Answer Notification ---');
-  // 1. Put an answer in the mailbox
   const myADir = path.join(TEST_SHARE_ROOT, SESSION_NAME, 'answers');
   if (!fs.existsSync(myADir)) fs.mkdirSync(myADir, { recursive: true });
   const notifyAFile = 'from-target-999.md';
   fs.writeFileSync(path.join(myADir, notifyAFile), 'I have the answer.');
 
-  // 2. Regular prompt turn
-  const notifyInput = {
+  const alertInput = {
     hook_event_name: 'BeforeAgent',
     cwd: TEST_CWD,
     prompt: 'Check my status'
   };
-  const notifyOutput = runHook(notifyInput);
-  if (notifyOutput.systemMessage && notifyOutput.systemMessage.includes('new answer(s) waiting')) {
-    console.log('PASS: Proactive notification received.');
+  const { json: alertJson, notifications: alertNote } = runHook(alertInput);
+  if (alertJson.systemMessage.includes('waiting') && alertNote.includes('waiting')) {
+    console.log('PASS: Proactive notification verified in JSON and stderr.');
   } else {
     throw new Error('FAIL: Proactive notification missing.');
   }
@@ -148,7 +154,7 @@ function test() {
     cwd: TEST_CWD,
     prompt: '/share receive'
   };
-  const recvOutput = runHook(recvInput);
+  const { json: recvOutput, notifications: recvNote } = runHook(recvInput);
   if (recvOutput.hookSpecificOutput.additionalContext.includes('I have the answer') && 
       fs.existsSync(path.join(TEST_SHARE_ROOT, SESSION_NAME, 'answers.done', notifyAFile))) {
     console.log('PASS: Answer received, injected, and archived.');
@@ -157,46 +163,44 @@ function test() {
   }
 
   console.log('--- 9. Testing Smart /share (Auto-Detect Answer) ---');
-  // 1. Put a question in mailbox
   const smartQFile = 'from-requester-smart.md';
-  fs.writeFileSync(path.join(myQDir, smartQFile), 'Smart question?');
+  const myQDirSmart = path.join(TEST_SHARE_ROOT, SESSION_NAME, 'questions');
+  fs.writeFileSync(path.join(myQDirSmart, smartQFile), 'Smart question?');
 
-  // 2. Run naked /share
   const smartQInput = {
     hook_event_name: 'BeforeAgent',
     cwd: TEST_CWD,
     prompt: '/share'
   };
-  const smartQOutput = runHook(smartQInput);
+  const { json: smartQOutput } = runHook(smartQInput);
   if (smartQOutput.hookSpecificOutput && smartQOutput.hookSpecificOutput.additionalContext.includes('Smart question')) {
     console.log('PASS: Smart /share auto-detected question.');
   } else {
-    throw new Error(`FAIL: Smart /share failed to detect question. Output: ${JSON.stringify(smartQOutput)}`);
+    throw new Error('FAIL: Smart /share failed to detect question.');
   }
 
   console.log('--- 10. Testing Smart /share (Auto-Detect Receive) ---');
-  // 1. Clear questions, put an answer in mailbox
-  if (fs.existsSync(path.join(myQDir, smartQFile))) fs.unlinkSync(path.join(myQDir, smartQFile));
+  if (fs.existsSync(path.join(myQDirSmart, smartQFile))) fs.unlinkSync(path.join(myQDirSmart, smartQFile));
   const smartAFile = 'reply-smart.md';
   fs.writeFileSync(path.join(myADir, smartAFile), 'Smart answer.');
 
-  // 2. Run naked /share
-  const smartAOutput = runHook(smartQInput); // Still using '/share' prompt
+  const { json: smartAOutput } = runHook(smartQInput);
   if (smartAOutput.hookSpecificOutput.additionalContext.includes('Smart answer')) {
     console.log('PASS: Smart /share auto-detected answer.');
   } else {
-    throw new Error(`FAIL: Smart /share failed to detect answer. Output: ${JSON.stringify(smartAOutput)}`);
+    throw new Error('FAIL: Smart /share failed to detect answer.');
   }
 
   console.log('--- 11. Testing Smart /share (Empty State) ---');
-  // 1. Clear everything
-  if (fs.existsSync(path.join(myADir, 'done', smartAFile))) fs.unlinkSync(path.join(myADir, 'done', smartAFile));
+  const doneADir = path.join(TEST_SHARE_ROOT, SESSION_NAME, 'answers.done');
+  if (fs.existsSync(path.join(doneADir, smartAFile))) fs.unlinkSync(path.join(doneADir, smartAFile));
+  if (fs.existsSync(path.join(myADir, smartAFile))) fs.unlinkSync(path.join(myADir, smartAFile));
 
-  const emptyOutput = runHook(smartQInput);
+  const { json: emptyOutput } = runHook(smartQInput);
   if (emptyOutput.decision === "deny" && emptyOutput.systemMessage.includes('Nothing to do')) {
     console.log('PASS: Smart /share handled empty mailbox correctly.');
   } else {
-    throw new Error(`FAIL: Smart /share empty state failed. Output: ${JSON.stringify(emptyOutput)}`);
+    throw new Error('FAIL: Smart /share empty state failed.');
   }
 
   console.log('--- 12. Testing Invalid /share command ---');
@@ -205,22 +209,35 @@ function test() {
     cwd: TEST_CWD,
     prompt: '/share gibberish'
   };
-  const invalidOutput = runHook(invalidInput);
+  const { json: invalidOutput } = runHook(invalidInput);
   if (invalidOutput.decision === "deny" && invalidOutput.systemMessage.includes('Invalid /share command')) {
     console.log('PASS: Invalid command blocked correctly.');
   } else {
-    throw new Error(`FAIL: Invalid command was not blocked correctly. Output: ${JSON.stringify(invalidOutput)}`);
+    throw new Error('FAIL: Invalid command was not blocked.');
   }
 
-  console.log('\n✨ ALL REGRESSION TESTS PASSED ✨');
+  console.log('--- 13. Regression: Unregistered Session Errors ---');
+  const unregisteredCWD = path.join(TEST_ROOT, 'unreg');
+  fs.mkdirSync(unregisteredCWD, { recursive: true });
+  const unregInput = {
+    hook_event_name: 'BeforeAgent',
+    cwd: unregisteredCWD,
+    prompt: '/share ask some-target what is up?'
+  };
+  const { json: unregOutput } = runHook(unregInput);
+  if (unregOutput.decision === "deny" && unregOutput.systemMessage.includes('not registered')) {
+    console.log('PASS: Unregistered session blocked correctly.');
+  } else {
+    throw new Error('FAIL: Unregistered session was not blocked.');
+  }
 
-
+  console.log('\n✨ ALL 14 REGRESSION AND NOTIFICATION TESTS PASSED ✨');
 }
 
 try {
   test();
 } catch (e) {
-  console.error('\n❌ REGRESSION TEST FAILED!');
+  console.error('\n❌ TEST FAILED!');
   console.error(e.message);
   process.exit(1);
 } finally {

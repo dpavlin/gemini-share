@@ -4,7 +4,6 @@ const path = require('path');
 const os = require('os');
 
 const SHARE_ROOT = path.join(os.homedir(), '.gemini', 'share');
-const SESSIONS_FILE = path.join(SHARE_ROOT, '.sessions.json');
 
 // Ensure root structure exists
 if (!fs.existsSync(SHARE_ROOT)) fs.mkdirSync(SHARE_ROOT, { recursive: true });
@@ -13,21 +12,20 @@ function log(msg) {
   process.stderr.write(`[DEBUG SHARE] ${msg}\n`);
 }
 
-function getSessionName(sessionId) {
-  if (!fs.existsSync(SESSIONS_FILE)) return null;
-  const sessions = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8'));
-  return sessions[sessionId] || null;
+function getSessionName(cwd) {
+  const nameFile = path.join(cwd, '.gemini', 'share.name');
+  if (fs.existsSync(nameFile)) {
+    return fs.readFileSync(nameFile, 'utf8').trim();
+  }
+  return null;
 }
 
-function setSessionName(sessionId, name) {
-  let sessions = {};
-  if (fs.existsSync(SESSIONS_FILE)) {
-    sessions = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8'));
-  }
-  sessions[sessionId] = name;
-  fs.writeFileSync(SESSIONS_FILE, JSON.stringify(sessions, null, 2));
+function setSessionName(cwd, name) {
+  const geminiDir = path.join(cwd, '.gemini');
+  if (!fs.existsSync(geminiDir)) fs.mkdirSync(geminiDir, { recursive: true });
+  fs.writeFileSync(path.join(geminiDir, 'share.name'), name);
   
-  // Create mailbox dirs
+  // Create global mailbox dirs
   const qDir = path.join(SHARE_ROOT, name, 'questions');
   const aDir = path.join(SHARE_ROOT, name, 'answers');
   if (!fs.existsSync(qDir)) fs.mkdirSync(qDir, { recursive: true });
@@ -37,11 +35,11 @@ function setSessionName(sessionId, name) {
 function main() {
   const input = JSON.parse(fs.readFileSync(0, 'utf8'));
   const event = input.hook_event_name;
-  const sessionId = input.session_id;
-  const myName = getSessionName(sessionId);
+  const cwd = input.cwd;
+  const myName = getSessionName(cwd);
   let output = { decision: "allow" };
 
-  log(`Event: ${event} | SessionID: ${sessionId} | RegisteredName: ${myName}`);
+  log(`Event: ${event} | CWD: ${cwd} | RegisteredName: ${myName}`);
 
   if (event === 'BeforeAgent') {
     const prompt = input.prompt;
@@ -52,7 +50,7 @@ function main() {
     // 1. Handle Registration (Local-Only)
     if (regMatch) {
       const newName = regMatch[1];
-      setSessionName(sessionId, newName);
+      setSessionName(cwd, newName);
       output = {
         decision: "deny",
         systemMessage: `✅ Session registered locally as '${newName}'. Mailboxes created.`

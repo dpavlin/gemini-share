@@ -16,6 +16,9 @@ function runHook(input) {
 }
 
 function test() {
+  const TEST_CWD = path.join(os.tmpdir(), 'gemini-test-cwd');
+  if (!fs.existsSync(TEST_CWD)) fs.mkdirSync(TEST_CWD, { recursive: true });
+
   console.log('--- 1. Regression: hooks.json Schema ---');
   const hooksJson = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'hooks', 'hooks.json'), 'utf8'));
   if (hooksJson.hooks && typeof hooksJson.hooks === 'object') {
@@ -30,8 +33,8 @@ function test() {
     console.log(`--- 2. Testing ${syn} register (Local-Only) ---`);
     const regInput = {
       hook_event_name: 'BeforeAgent',
-      session_id: 'reg-test-' + syn.replace(':', ''),
-      prompt: `${syn} register my-node`
+      cwd: TEST_CWD,
+      prompt: `${syn} register meraki`
     };
     const regOutput = runHook(regInput);
     if (regOutput.decision === "deny" && regOutput.systemMessage.includes('registered')) {
@@ -43,7 +46,7 @@ function test() {
     console.log(`--- 3. Testing ${syn} ask (Prompt Expansion) ---`);
     const askInput = {
       hook_event_name: 'BeforeAgent',
-      session_id: 'reg-test-' + syn.replace(':', ''),
+      cwd: TEST_CWD,
       prompt: `${syn} ask target how is it?`
     };
     const askOutput = runHook(askInput);
@@ -58,7 +61,7 @@ function test() {
     console.log(`--- 4. Testing ${syn} list (Local-Only) ---`);
     const listInput = {
       hook_event_name: 'BeforeAgent',
-      session_id: 'reg-test-' + syn.replace(':', ''),
+      cwd: TEST_CWD,
       prompt: `${syn} list`
     };
     const listOutput = runHook(listInput);
@@ -72,7 +75,7 @@ function test() {
   console.log('--- 5. Testing AfterAgent (Whole Response Delivery) ---');
   const afterInput = {
     hook_event_name: 'AfterAgent',
-    session_id: 'reg-test-final',
+    cwd: TEST_CWD,
     prompt: '/share ask test-target what is up?',
     prompt_response: 'I have some context. Here is the detailed question.'
   };

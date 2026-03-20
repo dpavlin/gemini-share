@@ -156,7 +156,65 @@ function test() {
     throw new Error('FAIL: Answer reception or archival failed.');
   }
 
+  console.log('--- 9. Testing Smart /share (Auto-Detect Answer) ---');
+  // 1. Put a question in mailbox
+  const smartQFile = 'from-requester-smart.md';
+  fs.writeFileSync(path.join(myQDir, smartQFile), 'Smart question?');
+
+  // 2. Run naked /share
+  const smartQInput = {
+    hook_event_name: 'BeforeAgent',
+    cwd: TEST_CWD,
+    prompt: '/share'
+  };
+  const smartQOutput = runHook(smartQInput);
+  if (smartQOutput.hookSpecificOutput && smartQOutput.hookSpecificOutput.additionalContext.includes('Smart question')) {
+    console.log('PASS: Smart /share auto-detected question.');
+  } else {
+    throw new Error(`FAIL: Smart /share failed to detect question. Output: ${JSON.stringify(smartQOutput)}`);
+  }
+
+  console.log('--- 10. Testing Smart /share (Auto-Detect Receive) ---');
+  // 1. Clear questions, put an answer in mailbox
+  if (fs.existsSync(path.join(myQDir, smartQFile))) fs.unlinkSync(path.join(myQDir, smartQFile));
+  const smartAFile = 'reply-smart.md';
+  fs.writeFileSync(path.join(myADir, smartAFile), 'Smart answer.');
+
+  // 2. Run naked /share
+  const smartAOutput = runHook(smartQInput); // Still using '/share' prompt
+  if (smartAOutput.hookSpecificOutput.additionalContext.includes('Smart answer')) {
+    console.log('PASS: Smart /share auto-detected answer.');
+  } else {
+    throw new Error(`FAIL: Smart /share failed to detect answer. Output: ${JSON.stringify(smartAOutput)}`);
+  }
+
+  console.log('--- 11. Testing Smart /share (Empty State) ---');
+  // 1. Clear everything
+  if (fs.existsSync(path.join(myADir, 'done', smartAFile))) fs.unlinkSync(path.join(myADir, 'done', smartAFile));
+
+  const emptyOutput = runHook(smartQInput);
+  if (emptyOutput.decision === "deny" && emptyOutput.systemMessage.includes('Nothing to do')) {
+    console.log('PASS: Smart /share handled empty mailbox correctly.');
+  } else {
+    throw new Error(`FAIL: Smart /share empty state failed. Output: ${JSON.stringify(emptyOutput)}`);
+  }
+
+  console.log('--- 12. Testing Invalid /share command ---');
+  const invalidInput = {
+    hook_event_name: 'BeforeAgent',
+    cwd: TEST_CWD,
+    prompt: '/share gibberish'
+  };
+  const invalidOutput = runHook(invalidInput);
+  if (invalidOutput.decision === "deny" && invalidOutput.systemMessage.includes('Invalid /share command')) {
+    console.log('PASS: Invalid command blocked correctly.');
+  } else {
+    throw new Error(`FAIL: Invalid command was not blocked correctly. Output: ${JSON.stringify(invalidOutput)}`);
+  }
+
   console.log('\n✨ ALL REGRESSION TESTS PASSED ✨');
+
+
 }
 
 try {

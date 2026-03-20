@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const SHARE_ROOT = path.join(os.homedir(), '.gemini', 'share');
+const SHARE_ROOT = process.env.GEMINI_SHARE_ROOT || path.join(os.homedir(), '.gemini', 'share');
 
 // Ensure root structure exists
 if (!fs.existsSync(SHARE_ROOT)) fs.mkdirSync(SHARE_ROOT, { recursive: true });

@@ -80,11 +80,12 @@ function main() {
       const target = askMatch[1];
       const rawQuestion = askMatch[2];
       
-      output.systemMessage = `🔍 Expanding /share ask for ${target}...`;
+      output.systemMessage = `🔍 Expanding /share ask for '${target}' into detailed context...`;
       output.hookSpecificOutput = {
-        additionalContext: `\n\n[SYSTEM]: The user wants to ask '${target}' about '${rawQuestion}'. 
-        Please use your current context to formulate a high-quality, detailed question for the other agent.
-        IMPORTANT: Your output MUST contain the final question inside a <SHARE_ASK target="${target}">...</SHARE_ASK> block.`
+        additionalContext: `\n\n[SYSTEM]: The user wants to ask session '${target}' about: '${rawQuestion}'.
+        Please formulate a high-quality, detailed message for that agent based on your current context.
+        Write your message as if you are speaking directly to another senior engineer.
+        Include all necessary technical details (MACs, IPs, symptoms) to allow them to help.`
       };
     }
 
@@ -123,22 +124,22 @@ function main() {
   
   else if (event === 'AfterAgent') {
     const response = input.prompt_response;
+    const originalPrompt = input.prompt;
+    const askMatch = originalPrompt.match(/^\/share[:\s]+ask\s+(\S+)/i);
     
-    // 1. Process <SHARE_ASK>
-    const askMatch = response.match(/<SHARE_ASK target="([^"]+)">([\s\S]*?)<\/SHARE_ASK>/);
+    // 1. Process /share ask (Ship ENTIRE response)
     if (askMatch) {
       const target = askMatch[1];
-      const question = askMatch[2].trim();
       const filename = `from-${myName || sessionId}-${Date.now()}.md`;
       const targetDir = path.join(SHARE_ROOT, target, 'questions');
       
       if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
-      fs.writeFileSync(path.join(targetDir, filename), question);
-      log(`Question saved for ${target} in ${filename}`);
-      output.systemMessage = `✉️  Question delivered to ${target}'s mailbox.`;
+      fs.writeFileSync(path.join(targetDir, filename), response);
+      log(`Full response saved as question for ${target} in ${filename}`);
+      output.systemMessage = `✉️  Question shipped! Run '/share answer' in the '${target}' session to process it.`;
     }
 
-    // 2. Process <SHARE_ANSWER>
+    // 2. Process <SHARE_ANSWER> (Keep this for answering loop)
     const ansMatch = response.match(/<SHARE_ANSWER sender_file="([^"]+)">([\s\S]*?)<\/SHARE_ANSWER>/);
     if (ansMatch) {
       const qFile = ansMatch[1];

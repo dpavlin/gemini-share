@@ -49,7 +49,7 @@ function test() {
     const askOutput = runHook(askInput);
     if (askOutput.decision === "allow" && 
         askOutput.systemMessage.includes('Expanding') && 
-        askOutput.hookSpecificOutput.additionalContext.includes('SHARE_ASK')) {
+        askOutput.hookSpecificOutput.additionalContext.includes('formulate a high-quality')) {
       console.log(`PASS: ${syn} ask correctly expanded.`);
     } else {
       throw new Error(`FAIL: ${syn} ask failed expansion.`);
@@ -69,19 +69,25 @@ function test() {
     }
   }
 
-  console.log('--- 5. Testing AfterAgent (File Delivery) ---');
+  console.log('--- 5. Testing AfterAgent (Whole Response Delivery) ---');
   const afterInput = {
     hook_event_name: 'AfterAgent',
     session_id: 'reg-test-final',
-    prompt_response: 'Done. <SHARE_ASK target="test-target">Hello!</SHARE_ASK>'
+    prompt: '/share ask test-target what is up?',
+    prompt_response: 'I have some context. Here is the detailed question.'
   };
   const afterOutput = runHook(afterInput);
+  // console.log('DEBUG afterOutput:', JSON.stringify(afterOutput));
   const qDir = path.join(SHARE_ROOT, 'test-target', 'questions');
   const files = fs.readdirSync(qDir);
-  if (files.length > 0 && afterOutput.systemMessage.includes('delivered')) {
-    console.log('PASS: Question delivered and notification set.');
+  const qContent = fs.readFileSync(path.join(qDir, files[0]), 'utf8');
+  
+  if (qContent === afterInput.prompt_response && afterOutput.systemMessage && afterOutput.systemMessage.includes('shipped')) {
+    console.log('PASS: Whole response delivered as question.');
   } else {
-    throw new Error('FAIL: AfterAgent delivery failed.');
+    console.log('DEBUG qContent:', qContent);
+    console.log('DEBUG afterOutput:', afterOutput);
+    throw new Error('FAIL: AfterAgent whole-response delivery failed.');
   }
 
   console.log('\n✨ ALL REGRESSION TESTS PASSED ✨');

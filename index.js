@@ -4,18 +4,22 @@ const path = require('path');
 const os = require('os');
 
 const SHARE_ROOT = process.env.GEMINI_SHARE_ROOT || path.join(os.homedir(), '.gemini', 'share');
+const LOG_FILE = path.join(SHARE_ROOT, 'share.log');
 
 // Ensure root structure exists
 if (!fs.existsSync(SHARE_ROOT)) fs.mkdirSync(SHARE_ROOT, { recursive: true });
 
 function log(msg) {
+  const timestamp = new Date().toISOString();
+  fs.appendFileSync(LOG_FILE, `[${timestamp}] [DEBUG] ${msg}\n`);
   process.stderr.write(`[DEBUG SHARE] ${msg}\n`);
 }
 
 function notify(msg) {
-  const cyan = "\x1b[36m";
-  const reset = "\x1b[0m";
-  process.stderr.write(`${cyan}󰙒 ${msg}${reset}\n`);
+  const timestamp = new Date().toISOString();
+  const output = `[Gemini Share]: ${msg}`;
+  fs.appendFileSync(LOG_FILE, `[${timestamp}] ${output}\n`);
+  process.stderr.write(`${output}\n`);
 }
 
 function getSessionName(cwd) {
@@ -68,6 +72,20 @@ function main() {
   /share receive          - Receive pending answers
   /share list             - List all sessions
   /share                  - Smart mode (auto answer/receive)`;
+
+    // --- A. Mandatory Notifications (Check every turn if registered) ---
+    if (myName) {
+      const aDir = path.join(SHARE_ROOT, myName, 'answers');
+      if (fs.existsSync(aDir)) {
+        const pendingAnswers = fs.readdirSync(aDir).filter(f => f.endsWith('.md')).length;
+        if (pendingAnswers > 0 && !prompt.match(/^\/share[:\s]+receive/i) && !baseMatch) {
+          notify(`New Answer Alert! You have ${pendingAnswers} message(s) waiting.`);
+          output.systemMessage = `📩 [Gemini Share]: You have ${pendingAnswers} new answer(s) waiting! Run '/share receive' to read them.`;
+        }
+      }
+    }
+
+    // --- B. Command Handlers ---
 
     // 1. Handle Smart /share (No args)
     if (baseMatch) {
@@ -187,16 +205,6 @@ function main() {
     else if (myName) {
       let injected = "";
       
-      // Notify if answers are waiting
-      const aDir = path.join(SHARE_ROOT, myName, 'answers');
-      if (fs.existsSync(aDir)) {
-        const pendingAnswers = fs.readdirSync(aDir).filter(f => f.endsWith('.md')).length;
-        if (pendingAnswers > 0 && !prompt.match(/^\/share[:\s]+receive/i) && !baseMatch) {
-          notify(`You have ${pendingAnswers} new answer(s) waiting!`);
-          output.systemMessage = (output.systemMessage ? output.systemMessage + "\n" : "") + `📩 You have ${pendingAnswers} new answer(s) waiting! Run '/share receive' to read them.`;
-        }
-      }
-
       // Check for incoming questions
       const qDir = path.join(SHARE_ROOT, myName, 'questions');
       if (fs.existsSync(qDir)) {

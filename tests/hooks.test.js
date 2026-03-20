@@ -125,6 +125,51 @@ function test() {
     throw new Error('FAIL: Unregistered answer was not blocked.');
   }
 
+  console.log('--- 7. Testing Answering Archival (Move to done) ---');
+  // 1. Create a mock question
+  const mockQFile = 'from-requester-12345.md';
+  const myQDir = path.join(SHARE_ROOT, 'meraki', 'questions');
+  if (!fs.existsSync(myQDir)) fs.mkdirSync(myQDir, { recursive: true });
+  fs.writeFileSync(path.join(myQDir, mockQFile), 'What is 2+2?');
+
+  // 2. Answer it
+  const ansInput = {
+    hook_event_name: 'AfterAgent',
+    cwd: TEST_CWD,
+    prompt: 'Any prompt',
+    prompt_response: `Sure! <SHARE_ANSWER sender_file="${mockQFile}">It is 4.</SHARE_ANSWER>`
+  };
+  runHook(ansInput);
+
+  // 3. Verify archival
+  if (fs.existsSync(path.join(myQDir, 'done', mockQFile))) {
+    console.log('PASS: Answered question moved to questions/done.');
+  } else {
+    throw new Error('FAIL: Answered question was not archived.');
+  }
+
+  console.log('--- 8. Testing Receive Archival (Move to done) ---');
+  // 1. Create a mock answer
+  const mockAFile = 'reply-to-me.md';
+  const myADir = path.join(SHARE_ROOT, 'meraki', 'answers');
+  if (!fs.existsSync(myADir)) fs.mkdirSync(myADir, { recursive: true });
+  fs.writeFileSync(path.join(myADir, mockAFile), 'Here is your answer.');
+
+  // 2. Receive it
+  const recvInput = {
+    hook_event_name: 'BeforeAgent',
+    cwd: TEST_CWD,
+    prompt: '/share receive'
+  };
+  runHook(recvInput);
+
+  // 3. Verify archival
+  if (fs.existsSync(path.join(myADir, 'done', mockAFile))) {
+    console.log('PASS: Received answer moved to answers/done.');
+  } else {
+    throw new Error('FAIL: Received answer was not archived.');
+  }
+
   console.log('\n✨ ALL REGRESSION TESTS PASSED ✨');
 }
 

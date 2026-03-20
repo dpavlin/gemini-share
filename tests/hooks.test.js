@@ -3,11 +3,11 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
+const EXT_DIR = path.join(__dirname, '..');
 const SHARE_ROOT = path.join(os.homedir(), '.gemini', 'share');
-const SESSIONS_FILE = path.join(SHARE_ROOT, '.sessions.json');
 
 function runHook(input) {
-  const indexFile = path.join(__dirname, '..', 'index.js');
+  const indexFile = path.join(EXT_DIR, 'index.js');
   const result = execSync(`node ${indexFile}`, {
     input: JSON.stringify(input),
     encoding: 'utf8'
@@ -16,62 +16,81 @@ function runHook(input) {
 }
 
 function test() {
-  console.log('--- Testing /share register ---');
-  const regInput = {
-    hook_event_name: 'BeforeAgent',
-    session_id: 'test-session-123',
-    prompt: '/share register meraki'
-  };
-  const regOutput = runHook(regInput);
-  if (regOutput.decision === "deny" && regOutput.systemMessage.includes("meraki")) {
-    console.log('PASS: Registration processed locally.');
+  console.log('--- 1. Regression: hooks.json Schema ---');
+  const hooksJson = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'hooks', 'hooks.json'), 'utf8'));
+  if (hooksJson.hooks && typeof hooksJson.hooks === 'object') {
+    console.log('PASS: hooks.json has correct top-level "hooks" object.');
   } else {
-    console.log('FAIL: Registration failed. Output:', regOutput);
+    throw new Error('FAIL: hooks.json is missing mandatory top-level "hooks" object!');
   }
 
-  console.log('--- Testing /share ask (Prompt Expansion) ---');
-  const askInput = {
-    hook_event_name: 'BeforeAgent',
-    session_id: 'test-session-123',
-    prompt: '/share ask fortigate how is wifi?'
-  };
-  const askOutput = runHook(askInput);
-  if (askOutput.hookSpecificOutput.additionalContext.includes('SHARE_ASK')) {
-    console.log('PASS: Ask instruction injected.');
+  const syntaxes = ['/share', '/share:'];
+
+  for (const syn of syntaxes) {
+    console.log(`--- 2. Testing ${syn} register (Local-Only) ---`);
+    const regInput = {
+      hook_event_name: 'BeforeAgent',
+      session_id: 'reg-test-' + syn.replace(':', ''),
+      prompt: `${syn} register my-node`
+    };
+    const regOutput = runHook(regInput);
+    if (regOutput.decision === "deny" && regOutput.systemMessage.includes('registered')) {
+      console.log(`PASS: ${syn} register intercepted locally.`);
+    } else {
+      throw new Error(`FAIL: ${syn} register failed interception.`);
+    }
+
+    console.log(`--- 3. Testing ${syn} ask (Prompt Expansion) ---`);
+    const askInput = {
+      hook_event_name: 'BeforeAgent',
+      session_id: 'reg-test-' + syn.replace(':', ''),
+      prompt: `${syn} ask target how is it?`
+    };
+    const askOutput = runHook(askInput);
+    if (askOutput.decision === "allow" && 
+        askOutput.systemMessage.includes('Expanding') && 
+        askOutput.hookSpecificOutput.additionalContext.includes('SHARE_ASK')) {
+      console.log(`PASS: ${syn} ask correctly expanded.`);
+    } else {
+      throw new Error(`FAIL: ${syn} ask failed expansion.`);
+    }
+
+    console.log(`--- 4. Testing ${syn} list (Local-Only) ---`);
+    const listInput = {
+      hook_event_name: 'BeforeAgent',
+      session_id: 'reg-test-' + syn.replace(':', ''),
+      prompt: `${syn} list`
+    };
+    const listOutput = runHook(listInput);
+    if (listOutput.decision === "deny" && listOutput.systemMessage.includes('Current Shared Sessions')) {
+      console.log(`PASS: ${syn} list intercepted locally.`);
+    } else {
+      throw new Error(`FAIL: ${syn} list failed interception.`);
+    }
   }
 
-  console.log('--- Testing /share list ---');
-  const listInput = {
-    hook_event_name: 'BeforeAgent',
-    session_id: 'test-session-123',
-    prompt: '/share list'
-  };
-  const listOutput = runHook(listInput);
-  if (listOutput.decision === "deny" && listOutput.systemMessage.includes('meraki (current)')) {
-    console.log('PASS: List processed locally with (current) marker.');
-  } else {
-    console.log('FAIL: List failed or missing marker. Output:', listOutput);
-  }
-
-  console.log('--- Testing AfterAgent (File Writing) ---');
+  console.log('--- 5. Testing AfterAgent (File Delivery) ---');
   const afterInput = {
     hook_event_name: 'AfterAgent',
-    session_id: 'test-session-123',
-    prompt_response: 'Sure. <SHARE_ASK target="fortigate">Here is the detailed question about wifi.</SHARE_ASK>'
+    session_id: 'reg-test-final',
+    prompt_response: 'Done. <SHARE_ASK target="test-target">Hello!</SHARE_ASK>'
   };
-  runHook(afterInput);
-  const qDir = path.join(SHARE_ROOT, 'fortigate', 'questions');
+  const afterOutput = runHook(afterInput);
+  const qDir = path.join(SHARE_ROOT, 'test-target', 'questions');
   const files = fs.readdirSync(qDir);
-  if (files.some(f => f.includes('meraki'))) {
-    console.log('PASS: Question file written to fortigate mailbox.');
+  if (files.length > 0 && afterOutput.systemMessage.includes('delivered')) {
+    console.log('PASS: Question delivered and notification set.');
+  } else {
+    throw new Error('FAIL: AfterAgent delivery failed.');
   }
 
-  console.log('--- ALL UNIT TESTS PASSED ---');
+  console.log('\n✨ ALL REGRESSION TESTS PASSED ✨');
 }
 
 try {
   test();
 } catch (e) {
-  console.error('TEST FAILED:', e);
+  console.error('\n❌ REGRESSION TEST FAILED!');
+  console.error(e.message);
   process.exit(1);
 }

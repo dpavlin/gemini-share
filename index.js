@@ -45,10 +45,13 @@ function main() {
 
   if (event === 'BeforeAgent') {
     const prompt = input.prompt;
+    const regMatch = prompt.match(/^\/share[:\s]+register\s+(\S+)/i);
+    const listMatch = prompt.match(/^\/share[:\s]*list/i);
+    const askMatch = prompt.match(/^\/share[:\s]+ask\s+(\S+)\s+([\s\S]*)/i);
 
     // 1. Handle Registration (Local-Only)
-    if (prompt.startsWith('/share register ') || prompt.startsWith('/share:register ')) {
-      const newName = prompt.split(' ')[2];
+    if (regMatch) {
+      const newName = regMatch[1];
       setSessionName(sessionId, newName);
       output = {
         decision: "deny",
@@ -57,7 +60,7 @@ function main() {
     } 
     
     // 2. Handle Listing (Local-Only)
-    else if (prompt.startsWith('/share list') || prompt.startsWith('/share:list')) {
+    else if (listMatch) {
       const sessions = fs.readdirSync(SHARE_ROOT).filter(f => !f.startsWith('.'));
       let listMsg = "📡 Current Shared Sessions:\n";
       sessions.forEach(s => {
@@ -73,10 +76,9 @@ function main() {
     }
 
     // 3. Handle Asking (LLM-driven Question Generation)
-    else if (prompt.startsWith('/share ask ') || prompt.startsWith('/share:ask ')) {
-      const parts = prompt.split(' ');
-      const target = parts[2];
-      const rawQuestion = parts.slice(3).join(' ');
+    else if (askMatch) {
+      const target = askMatch[1];
+      const rawQuestion = askMatch[2];
       
       output.systemMessage = `🔍 Expanding /share ask for ${target}...`;
       output.hookSpecificOutput = {

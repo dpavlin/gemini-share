@@ -1,0 +1,11 @@
+{
+  "name": "gemini-share",
+  "version": "1.0.0",
+  "description": "Enables cross-session communication via file-based mailboxes",
+  "main": "index.js",
+  "scripts": {
+    "test": "node tests/hooks.test.js"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}

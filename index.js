@@ -30,6 +30,8 @@ function setSessionName(cwd, name) {
   const aDir = path.join(SHARE_ROOT, name, 'answers');
   if (!fs.existsSync(qDir)) fs.mkdirSync(qDir, { recursive: true });
   if (!fs.existsSync(aDir)) fs.mkdirSync(aDir, { recursive: true });
+  if (!fs.existsSync(path.join(qDir, 'done'))) fs.mkdirSync(path.join(qDir, 'done'), { recursive: true });
+  if (!fs.existsSync(path.join(aDir, 'done'))) fs.mkdirSync(path.join(aDir, 'done'), { recursive: true });
 }
 
 function main() {
@@ -129,7 +131,10 @@ function main() {
             answers.forEach(aFile => {
               const aContent = fs.readFileSync(path.join(aDir, aFile), 'utf8');
               injected += `\n\n[INCOMING ANSWER from ${aFile}]:\n${aContent}`;
-              fs.unlinkSync(path.join(aDir, aFile)); // Cleanup answer after reading
+              // Archive answer
+              const doneDir = path.join(aDir, 'done');
+              if (!fs.existsSync(doneDir)) fs.mkdirSync(doneDir, { recursive: true });
+              fs.renameSync(path.join(aDir, aFile), path.join(doneDir, aFile));
             });
           }
       }
@@ -172,9 +177,13 @@ function main() {
       
       fs.writeFileSync(path.join(targetDir, `reply-to-${qFile}`), answer);
       
-      // Cleanup the original question
-      const myQPath = path.join(SHARE_ROOT, myName, 'questions', qFile);
-      if (fs.existsSync(myQPath)) fs.unlinkSync(myQPath);
+      // Archive the original question
+      const qDir = path.join(SHARE_ROOT, myName, 'questions');
+      const doneDir = path.join(qDir, 'done');
+      if (!fs.existsSync(doneDir)) fs.mkdirSync(doneDir, { recursive: true });
+      if (fs.existsSync(path.join(qDir, qFile))) {
+        fs.renameSync(path.join(qDir, qFile), path.join(doneDir, qFile));
+      }
       
       log(`Answer sent to ${senderName} for ${qFile}`);
       output.systemMessage = `📬 Answer sent back to ${senderName}.`;

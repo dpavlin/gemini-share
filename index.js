@@ -47,7 +47,7 @@ function main() {
     const prompt = input.prompt;
 
     // 1. Handle Registration (Local-Only)
-    if (prompt.startsWith('/share register ')) {
+    if (prompt.startsWith('/share register ') || prompt.startsWith('/share:register ')) {
       const newName = prompt.split(' ')[2];
       setSessionName(sessionId, newName);
       output = {
@@ -57,7 +57,7 @@ function main() {
     } 
     
     // 2. Handle Listing (Local-Only)
-    else if (prompt.startsWith('/share list')) {
+    else if (prompt.startsWith('/share list') || prompt.startsWith('/share:list')) {
       const sessions = fs.readdirSync(SHARE_ROOT).filter(f => !f.startsWith('.'));
       let listMsg = "📡 Current Shared Sessions:\n";
       sessions.forEach(s => {
@@ -73,11 +73,12 @@ function main() {
     }
 
     // 3. Handle Asking (LLM-driven Question Generation)
-    else if (prompt.startsWith('/share ask ')) {
+    else if (prompt.startsWith('/share ask ') || prompt.startsWith('/share:ask ')) {
       const parts = prompt.split(' ');
       const target = parts[2];
       const rawQuestion = parts.slice(3).join(' ');
       
+      output.systemMessage = `🔍 Expanding /share ask for ${target}...`;
       output.hookSpecificOutput = {
         additionalContext: `\n\n[SYSTEM]: The user wants to ask '${target}' about '${rawQuestion}'. 
         Please use your current context to formulate a high-quality, detailed question for the other agent.
@@ -132,6 +133,7 @@ function main() {
       if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
       fs.writeFileSync(path.join(targetDir, filename), question);
       log(`Question saved for ${target} in ${filename}`);
+      output.systemMessage = `✉️  Question delivered to ${target}'s mailbox.`;
     }
 
     // 2. Process <SHARE_ANSWER>
@@ -154,6 +156,7 @@ function main() {
       if (fs.existsSync(myQPath)) fs.unlinkSync(myQPath);
       
       log(`Answer sent to ${senderName} for ${qFile}`);
+      output.systemMessage = `📬 Answer sent back to ${senderName}.`;
     }
   }
 

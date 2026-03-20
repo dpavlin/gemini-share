@@ -1,26 +1,28 @@
 {
-  "BeforeAgent": [
-    {
-      "matcher": "*",
-      "hooks": [
-        {
-          "name": "share-before-agent",
-          "type": "command",
-          "command": "node ${extensionPath}/index.js"
-        }
-      ]
-    }
-  ],
-  "AfterAgent": [
-    {
-      "matcher": "*",
-      "hooks": [
-        {
-          "name": "share-after-agent",
-          "type": "command",
-          "command": "node ${extensionPath}/index.js"
-        }
-      ]
-    }
-  ]
+  "hooks": {
+    "BeforeAgent": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "share-before-agent",
+            "type": "command",
+            "command": "node ${extensionPath}/index.js"
+          }
+        ]
+      }
+    ],
+    "AfterAgent": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "name": "share-after-agent",
+            "type": "command",
+            "command": "node ${extensionPath}/index.js"
+          }
+        ]
+      }
+    ]
+  }
 }

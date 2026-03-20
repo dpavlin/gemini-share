@@ -93,6 +93,38 @@ function test() {
     throw new Error('FAIL: AfterAgent whole-response delivery failed.');
   }
 
+  console.log('--- 6. Regression: Unregistered Session Errors ---');
+  const unregisteredCWD = path.join(os.tmpdir(), 'gemini-unregistered-cwd');
+  if (!fs.existsSync(unregisteredCWD)) fs.mkdirSync(unregisteredCWD, { recursive: true });
+  // Ensure no share.name exists
+  if (fs.existsSync(path.join(unregisteredCWD, '.gemini', 'share.name'))) {
+    fs.unlinkSync(path.join(unregisteredCWD, '.gemini', 'share.name'));
+  }
+
+  const unregisteredInput = {
+    hook_event_name: 'BeforeAgent',
+    cwd: unregisteredCWD,
+    prompt: '/share ask some-target what is up?'
+  };
+  const unregisteredOutput = runHook(unregisteredInput);
+  if (unregisteredOutput.decision === "deny" && unregisteredOutput.systemMessage.includes('not registered')) {
+    console.log('PASS: Unregistered ask blocked correctly.');
+  } else {
+    throw new Error('FAIL: Unregistered ask was not blocked.');
+  }
+
+  const unregisteredAnsInput = {
+    hook_event_name: 'BeforeAgent',
+    cwd: unregisteredCWD,
+    prompt: '/share answer'
+  };
+  const unregisteredAnsOutput = runHook(unregisteredAnsInput);
+  if (unregisteredAnsOutput.decision === "deny" && unregisteredAnsOutput.systemMessage.includes('not registered')) {
+    console.log('PASS: Unregistered answer blocked correctly.');
+  } else {
+    throw new Error('FAIL: Unregistered answer was not blocked.');
+  }
+
   console.log('\n✨ ALL REGRESSION TESTS PASSED ✨');
 }
 

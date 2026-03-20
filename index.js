@@ -75,19 +75,39 @@ function main() {
 
     // 3. Handle Asking (LLM-driven Question Generation)
     else if (askMatch) {
-      const target = askMatch[1];
-      const rawQuestion = askMatch[2];
-      
-      output.systemMessage = `🔍 Expanding /share ask for '${target}' into detailed context...`;
-      output.hookSpecificOutput = {
-        additionalContext: `\n\n[SYSTEM]: The user wants to ask session '${target}' about: '${rawQuestion}'.
-        Please formulate a high-quality, detailed message for that agent based on your current context.
-        Write your message as if you are speaking directly to another senior engineer.
-        Include all necessary technical details (MACs, IPs, symptoms) to allow them to help.`
-      };
+      if (!myName) {
+        output = {
+          decision: "deny",
+          systemMessage: "❌ This session is not registered. Run '/share register <name>' first."
+        };
+      } else {
+        const target = askMatch[1];
+        const rawQuestion = askMatch[2];
+        
+        output.systemMessage = `🔍 Expanding /share ask for '${target}' into detailed context...`;
+        output.hookSpecificOutput = {
+          additionalContext: `\n\n[SYSTEM]: The user wants to ask session '${target}' about: '${rawQuestion}'.
+          Please formulate a high-quality, detailed message for that agent based on your current context.
+          Write your message as if you are speaking directly to another senior engineer.
+          Include all necessary technical details (MACs, IPs, symptoms) to allow them to help.`
+        };
+      }
     }
 
-    // 4. Handle Answering & Auto-Injection
+    // 4. Handle Answering
+    else if (prompt.match(/^\/share[:\s]+answer/i)) {
+      if (!myName) {
+        output = {
+          decision: "deny",
+          systemMessage: "❌ This session is not registered. Run '/share register <name>' first."
+        };
+      } else {
+        // Answering logic continues in Auto-Injection below
+        log(`Manual /share answer triggered for ${myName}`);
+      }
+    }
+
+    // 5. Auto-Injection (only if registered)
     else if (myName) {
       let injected = "";
       

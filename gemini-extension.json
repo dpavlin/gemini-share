@@ -1,4 +1,5 @@
 {
-  "name": "custom-commands",
-  "version": "1.0.0"
+  "name": "gemini-share",
+  "version": "1.0.0",
+  "description": "Enables cross-session communication via file-based mailboxes"
 }

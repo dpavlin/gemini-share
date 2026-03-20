@@ -1,0 +1,9 @@
+description = "Receive and display answers sent back to this session"
+prompt = """
+1. Identify my own registered session name.
+2. List all files in `~/.gemini/share/<my-session>/answers/`.
+3. For each file found:
+   a. Read and display the answer to me.
+   b. Delete the answer file after reading it.
+4. If no answers are found, report 'No new answers'.
+"""

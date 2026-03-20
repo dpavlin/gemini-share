@@ -1,0 +1,8 @@
+description = "Register the current session with a name"
+prompt = """
+I am registering this session as `{{args.[0]}}`. 
+1. Use the `write_file` tool to create a small `.session` file at `~/.gemini/share/{{args.[0]}}/.session` with the content 'registered'. This will ensure the directory structure exists.
+2. Also ensure `~/.gemini/share/{{args.[0]}}/questions/` and `~/.gemini/share/{{args.[0]}}/answers/` are ready for use.
+3. Persistently remember that my session name is `{{args.[0]}}` for the duration of this conversation.
+4. Acknowledge when registration is complete.
+"""

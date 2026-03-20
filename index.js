@@ -12,6 +12,12 @@ function log(msg) {
   process.stderr.write(`[DEBUG SHARE] ${msg}\n`);
 }
 
+function notify(msg) {
+  const cyan = "\x1b[36m";
+  const reset = "\x1b[0m";
+  process.stderr.write(`${cyan}󰙒 ${msg}${reset}\n`);
+}
+
 function getSessionName(cwd) {
   const nameFile = path.join(cwd, '.gemini', 'share.name');
   if (fs.existsSync(nameFile)) {
@@ -112,14 +118,16 @@ function main() {
     }
 
     // 3. Handle Registration (Local-Only)
-    else if (regMatch) {
+    if (regMatch) {
       const newName = regMatch[1];
       setSessionName(cwd, newName);
+      notify(`Registered as ${newName}`);
       output = {
         decision: "deny",
         systemMessage: `✅ Session registered locally as '${newName}'. Mailboxes created.`
       };
     } 
+
     
     // 2. Handle Listing (Local-Only)
     else if (listMatch) {
@@ -151,6 +159,7 @@ function main() {
         const target = askMatch[1];
         const rawQuestion = askMatch[2];
         
+        notify(`Expanding /share ask for '${target}'...`);
         output.systemMessage = `🔍 Expanding /share ask for '${target}' into detailed context...`;
         output.hookSpecificOutput = {
           additionalContext: `\n\n[SYSTEM]: The user wants to ask session '${target}' about: '${rawQuestion}'.
@@ -183,6 +192,7 @@ function main() {
       if (fs.existsSync(aDir)) {
         const pendingAnswers = fs.readdirSync(aDir).filter(f => f.endsWith('.md')).length;
         if (pendingAnswers > 0 && !prompt.match(/^\/share[:\s]+receive/i) && !baseMatch) {
+          notify(`You have ${pendingAnswers} new answer(s) waiting!`);
           output.systemMessage = (output.systemMessage ? output.systemMessage + "\n" : "") + `📩 You have ${pendingAnswers} new answer(s) waiting! Run '/share receive' to read them.`;
         }
       }
@@ -239,6 +249,7 @@ function main() {
       if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
       fs.writeFileSync(path.join(targetDir, filename), response);
       log(`Full response saved as question for ${target} in ${filename}`);
+      notify(`Question shipped to ${target}!`);
       output.systemMessage = `✉️  Question shipped! Run '/share answer' in the '${target}' session to process it.`;
     }
 
@@ -266,6 +277,7 @@ function main() {
       }
       
       log(`Answer sent to ${senderName} for ${qFile}`);
+      notify(`Answer sent back to ${senderName}!`);
       output.systemMessage = `📬 Answer sent back to ${senderName}.`;
     }
   }

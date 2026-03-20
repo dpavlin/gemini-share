@@ -122,6 +122,40 @@ function test() {
     throw new Error('FAIL: Answered question was not archived.');
   }
 
+  console.log('--- 7. Testing Proactive Answer Notification ---');
+  // 1. Put an answer in the mailbox
+  const myADir = path.join(TEST_SHARE_ROOT, SESSION_NAME, 'answers');
+  if (!fs.existsSync(myADir)) fs.mkdirSync(myADir, { recursive: true });
+  const notifyAFile = 'from-target-999.md';
+  fs.writeFileSync(path.join(myADir, notifyAFile), 'I have the answer.');
+
+  // 2. Regular prompt turn
+  const notifyInput = {
+    hook_event_name: 'BeforeAgent',
+    cwd: TEST_CWD,
+    prompt: 'Check my status'
+  };
+  const notifyOutput = runHook(notifyInput);
+  if (notifyOutput.systemMessage && notifyOutput.systemMessage.includes('new answer(s) waiting')) {
+    console.log('PASS: Proactive notification received.');
+  } else {
+    throw new Error('FAIL: Proactive notification missing.');
+  }
+
+  console.log('--- 8. Testing Receive Answer & Archival ---');
+  const recvInput = {
+    hook_event_name: 'BeforeAgent',
+    cwd: TEST_CWD,
+    prompt: '/share receive'
+  };
+  const recvOutput = runHook(recvInput);
+  if (recvOutput.hookSpecificOutput.additionalContext.includes('I have the answer') && 
+      fs.existsSync(path.join(myADir, 'done', notifyAFile))) {
+    console.log('PASS: Answer received, injected, and archived.');
+  } else {
+    throw new Error('FAIL: Answer reception or archival failed.');
+  }
+
   console.log('\n✨ ALL REGRESSION TESTS PASSED ✨');
 }
 

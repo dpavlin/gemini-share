@@ -113,6 +113,15 @@ function main() {
     else if (myName) {
       let injected = "";
       
+      // Notify if answers are waiting
+      const aDir = path.join(SHARE_ROOT, myName, 'answers');
+      if (fs.existsSync(aDir)) {
+        const pendingAnswers = fs.readdirSync(aDir).filter(f => f.endsWith('.md')).length;
+        if (pendingAnswers > 0 && !prompt.match(/^\/share[:\s]+receive/i)) {
+          output.systemMessage = `📩 You have ${pendingAnswers} new answer(s) waiting! Run '/share receive' to read them.`;
+        }
+      }
+
       // Check for incoming questions
       const qDir = path.join(SHARE_ROOT, myName, 'questions');
       if (fs.existsSync(qDir)) {
@@ -124,7 +133,7 @@ function main() {
       }
 
       // Check for incoming answers
-      if (prompt.startsWith('/share receive')) {
+      if (prompt.match(/^\/share[:\s]+receive/i)) {
           const aDir = path.join(SHARE_ROOT, myName, 'answers');
           if (fs.existsSync(aDir)) {
             const answers = fs.readdirSync(aDir).filter(f => f.endsWith('.md'));

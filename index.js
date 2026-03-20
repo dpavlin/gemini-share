@@ -46,16 +46,32 @@ function main() {
   if (event === 'BeforeAgent') {
     const prompt = input.prompt;
 
-    // 1. Handle Registration
+    // 1. Handle Registration (Local-Only)
     if (prompt.startsWith('/share register ')) {
       const newName = prompt.split(' ')[2];
       setSessionName(sessionId, newName);
-      output.hookSpecificOutput = {
-        additionalContext: `\n\n[SYSTEM]: Session registered as '${newName}'. You don't need to do anything else, just confirm registration to the user.`
+      output = {
+        decision: "deny",
+        systemMessage: `✅ Session registered locally as '${newName}'. Mailboxes created.`
       };
     } 
     
-    // 2. Handle Asking (LLM-driven Question Generation)
+    // 2. Handle Listing (Local-Only)
+    else if (prompt.startsWith('/share list')) {
+      const sessions = fs.readdirSync(SHARE_ROOT).filter(f => !f.startsWith('.'));
+      let listMsg = "📡 Current Shared Sessions:\n";
+      sessions.forEach(s => {
+        const qCount = fs.existsSync(path.join(SHARE_ROOT, s, 'questions')) ? fs.readdirSync(path.join(SHARE_ROOT, s, 'questions')).length : 0;
+        const aCount = fs.existsSync(path.join(SHARE_ROOT, s, 'answers')) ? fs.readdirSync(path.join(SHARE_ROOT, s, 'answers')).length : 0;
+        listMsg += `  - ${s} [Questions: ${qCount} | Answers: ${aCount}]\n`;
+      });
+      output = {
+        decision: "deny",
+        systemMessage: listMsg
+      };
+    }
+
+    // 3. Handle Asking (LLM-driven Question Generation)
     else if (prompt.startsWith('/share ask ')) {
       const parts = prompt.split(' ');
       const target = parts[2];
@@ -68,19 +84,7 @@ function main() {
       };
     }
 
-    // 3. Handle Listing
-    else if (prompt.startsWith('/share list')) {
-      const sessions = fs.readdirSync(SHARE_ROOT).filter(f => !f.startsWith('.'));
-      let listMsg = "\n\n[SYSTEM]: Current Shared Sessions:\n";
-      sessions.forEach(s => {
-        const qCount = fs.existsSync(path.join(SHARE_ROOT, s, 'questions')) ? fs.readdirSync(path.join(SHARE_ROOT, s, 'questions')).length : 0;
-        const aCount = fs.existsSync(path.join(SHARE_ROOT, s, 'answers')) ? fs.readdirSync(path.join(SHARE_ROOT, s, 'answers')).length : 0;
-        listMsg += `- ${s} (Questions: ${qCount}, Answers: ${aCount})\n`;
-      });
-      output.hookSpecificOutput = { additionalContext: listMsg };
-    }
-
-    // 3. Handle Answering & Auto-Injection
+    // 4. Handle Answering & Auto-Injection
     else if (myName) {
       let injected = "";
       

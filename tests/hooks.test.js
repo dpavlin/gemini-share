@@ -7,7 +7,8 @@ const SHARE_ROOT = path.join(os.homedir(), '.gemini', 'share');
 const SESSIONS_FILE = path.join(SHARE_ROOT, '.sessions.json');
 
 function runHook(input) {
-  const result = execSync('node index.js', {
+  const indexFile = path.join(__dirname, '..', 'index.js');
+  const result = execSync(`node ${indexFile}`, {
     input: JSON.stringify(input),
     encoding: 'utf8'
   });
@@ -22,8 +23,10 @@ function test() {
     prompt: '/share register meraki'
   };
   const regOutput = runHook(regInput);
-  if (regOutput.hookSpecificOutput.additionalContext.includes("meraki")) {
-    console.log('PASS: Registration context injected.');
+  if (regOutput.decision === "deny" && regOutput.systemMessage.includes("meraki")) {
+    console.log('PASS: Registration processed locally.');
+  } else {
+    console.log('FAIL: Registration failed. Output:', regOutput);
   }
 
   console.log('--- Testing /share ask (Prompt Expansion) ---');
@@ -44,8 +47,10 @@ function test() {
     prompt: '/share list'
   };
   const listOutput = runHook(listInput);
-  if (listOutput.hookSpecificOutput.additionalContext.includes('Current Shared Sessions')) {
-    console.log('PASS: List context injected.');
+  if (listOutput.decision === "deny" && listOutput.systemMessage.includes('Current Shared Sessions')) {
+    console.log('PASS: List processed locally.');
+  } else {
+    console.log('FAIL: List failed. Output:', listOutput);
   }
 
   console.log('--- Testing AfterAgent (File Writing) ---');

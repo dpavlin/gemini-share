@@ -247,6 +247,82 @@ describe("7. AfterAgent Delivery Integrity", () => {
     const content = fs.readFileSync(path.join(qDir, files[0]), 'utf8');
     expect(content).toBe('Full detailed question here.');
   });
+
+  it("Processes <SHARE_ANSWER> and archives question", () => {
+    const myName = 'answering-node';
+    setRegisteredName(myName);
+    const qDir = path.join(TEST_SHARE_ROOT, myName, 'questions');
+    const aDir = path.join(TEST_SHARE_ROOT, 'requester', 'answers');
+    fs.mkdirSync(qDir, { recursive: true });
+    fs.mkdirSync(aDir, { recursive: true });
+    
+    const qFile = 'from-requester-123.md';
+    fs.writeFileSync(path.join(qDir, qFile), 'Question text');
+
+    const { json } = runHook({
+      hook_event_name: 'AfterAgent',
+      prompt: 'Replying...',
+      prompt_response: `<SHARE_ANSWER sender_file="${qFile}">The Answer</SHARE_ANSWER>`
+    });
+
+    // Verify question archival
+    const qDoneFile = path.join(TEST_SHARE_ROOT, myName, 'questions.done', qFile);
+    if (fs.existsSync(qDoneFile)) {
+      console.log('  ✅ PASS: Answered question moved to questions.done.');
+    } else {
+      console.log('DEBUG: Directory listing of questions:', fs.readdirSync(qDir));
+      const qDoneDir = path.join(TEST_SHARE_ROOT, myName, 'questions.done');
+      if (fs.existsSync(qDoneDir)) console.log('DEBUG: Directory listing of questions.done:', fs.readdirSync(qDoneDir));
+      throw new Error(`FAIL: Answered question was not archived. Expected ${qDoneFile} to exist.`);
+    }
+  });
+});
+
+describe("8. /share list Detailed Accuracy", () => {
+  it("Reports accurate counts for multiple sessions including 'done' folders", () => {
+    // Setup Session A (Current)
+    const nameA = 'session-a';
+    const cwdA = path.join(TEST_ROOT, 'cwd-a');
+    fs.mkdirSync(path.join(cwdA, '.gemini'), { recursive: true });
+    fs.writeFileSync(path.join(cwdA, '.gemini', 'share.name'), nameA);
+    
+    // Give Session A: 1 pending Q, 2 done Q
+    const qDirA = path.join(TEST_SHARE_ROOT, nameA, 'questions');
+    const qDoneDirA = path.join(TEST_SHARE_ROOT, nameA, 'questions.done');
+    fs.mkdirSync(qDirA, { recursive: true });
+    fs.mkdirSync(qDoneDirA, { recursive: true });
+    fs.writeFileSync(path.join(qDirA, 'p1.md'), '...');
+    fs.writeFileSync(path.join(qDoneDirA, 'd1.md'), '...');
+    fs.writeFileSync(path.join(qDoneDirA, 'd2.md'), '...');
+
+    // Setup Session B (Other)
+    const nameB = 'session-b';
+    const aDirB = path.join(TEST_SHARE_ROOT, nameB, 'answers');
+    const aDoneDirB = path.join(TEST_SHARE_ROOT, nameB, 'answers.done');
+    fs.mkdirSync(aDirB, { recursive: true });
+    fs.mkdirSync(aDoneDirB, { recursive: true });
+    fs.writeFileSync(path.join(aDirB, 'p1.md'), '...'); // 1 pending answer
+    fs.writeFileSync(path.join(aDoneDirB, 'd1.md'), '...'); // 1 done answer
+
+    const { json } = runHook({ cwd: cwdA, prompt: '/share list' });
+    
+    // Verify Session A reporting
+    const expectedA = `${nameA} (current) [Q: 1 (+2 done) | A: 0 (+0 done)]`;
+    if (json.systemMessage.includes(expectedA)) {
+        console.log('  ✅ PASS: Session A counts verified.');
+    } else {
+        console.log('DEBUG: Full list output:\n', json.systemMessage);
+        throw new Error(`FAIL: Session A reporting mismatch. Expected: ${expectedA}`);
+    }
+    
+    // Verify Session B reporting
+    const expectedB = `${nameB} [Q: 0 (+0 done) | A: 1 (+1 done)]`;
+    if (json.systemMessage.includes(expectedB)) {
+        console.log('  ✅ PASS: Session B counts verified.');
+    } else {
+        throw new Error(`FAIL: Session B reporting mismatch. Expected: ${expectedB}`);
+    }
+  });
 });
 
 // --- Execution & Reporting ---

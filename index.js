@@ -149,7 +149,9 @@ function main() {
     
     // 2. Handle Listing (Local-Only)
     else if (listMatch) {
-      const sessions = fs.readdirSync(SHARE_ROOT).filter(f => !f.startsWith('.'));
+      const sessions = fs.readdirSync(SHARE_ROOT).filter(f => {
+        return fs.statSync(path.join(SHARE_ROOT, f)).isDirectory() && !f.startsWith('.');
+      });
       let listMsg = "📡 Current Shared Sessions:\n";
       sessions.forEach(s => {
         const qCount = fs.existsSync(path.join(SHARE_ROOT, s, 'questions')) ? fs.readdirSync(path.join(SHARE_ROOT, s, 'questions')).filter(f => f.endsWith('.md')).length : 0;
@@ -282,11 +284,11 @@ function main() {
       fs.writeFileSync(path.join(targetDir, `reply-to-${qFile}`), answer);
       
       // Archive the original question
-      const doneDir = path.join(SHARE_ROOT, myName, 'questions.done');
-      if (!fs.existsSync(doneDir)) fs.mkdirSync(doneDir, { recursive: true });
+      const qDoneDir = path.join(SHARE_ROOT, myName, 'questions.done');
+      if (!fs.existsSync(qDoneDir)) fs.mkdirSync(qDoneDir, { recursive: true });
       const qPath = path.join(SHARE_ROOT, myName, 'questions', qFile);
       if (fs.existsSync(qPath)) {
-        fs.renameSync(qPath, path.join(doneDir, qFile));
+        fs.renameSync(qPath, path.join(qDoneDir, qFile));
       }
       
       log(`Answer sent to ${senderName} for ${qFile}`);

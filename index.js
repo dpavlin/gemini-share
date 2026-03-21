@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 const fs = require('fs');
-const path = require('path');
-const os = require('os');
+const path = require('node:path');
+const os = require('node:os');
 
 const SHARE_ROOT = process.env.GEMINI_SHARE_ROOT || path.join(os.homedir(), '.gemini', 'share');
 const LOG_FILE = path.join(SHARE_ROOT, 'share.log');
@@ -12,14 +12,6 @@ if (!fs.existsSync(SHARE_ROOT)) fs.mkdirSync(SHARE_ROOT, { recursive: true });
 function log(msg) {
   const timestamp = new Date().toISOString();
   fs.appendFileSync(LOG_FILE, `[${timestamp}] [DEBUG] ${msg}\n`);
-  process.stderr.write(`[DEBUG SHARE] ${msg}\n`);
-}
-
-function notify(msg) {
-  const timestamp = new Date().toISOString();
-  const output = `[Gemini Share]: ${msg}`;
-  fs.appendFileSync(LOG_FILE, `[${timestamp}] ${output}\n`);
-  process.stderr.write(`${output}\n`);
 }
 
 function getSessionName(cwd) {
@@ -54,7 +46,10 @@ function main() {
   const myName = getSessionName(cwd);
   let output = { decision: "allow" };
 
-  output.systemMessage = myName ? `🌐 Share Session: ${myName}` : `👤 Share System: Active (Unregistered)`;
+  // Status message for every turn (only if registered)
+  if (myName) {
+    output.systemMessage = `🌐 Share Session: ${myName}`;
+  }
 
   log(`Event: ${event} | CWD: ${cwd} | RegisteredName: ${myName}`);
 
@@ -75,57 +70,31 @@ function main() {
   /share list             - List all sessions
   /share                  - Smart mode (auto answer/receive)`;
 
-    // --- A. Mandatory Notifications (Check every turn if registered) ---
-    if (myName) {
-      const aDir = path.join(SHARE_ROOT, myName, 'answers');
-      if (fs.existsSync(aDir)) {
-        const pendingAnswers = fs.readdirSync(aDir).filter(f => f.endsWith('.md')).length;
-        if (pendingAnswers > 0 && !prompt.match(/^\/share[:\s]+receive/i) && !baseMatch) {
-          notify(`New Answer Alert! You have ${pendingAnswers} message(s) waiting.`);
-          output.systemMessage = `📩 [Gemini Share]: You have ${pendingAnswers} new answer(s) waiting! Run '/share receive' to read them.`;
-        }
-      }
-    }
-
-    // --- B. Command Handlers ---
-
     // 1. Handle Smart /share (No args)
     if (baseMatch) {
       if (!myName) {
         output = { decision: "deny", systemMessage: "❌ Not registered.\n" + helpMsg };
       } else {
-        const qCount = fs.existsSync(path.join(SHARE_ROOT, myName, 'questions')) ? fs.readdirSync(path.join(SHARE_ROOT, myName, 'questions')).filter(f => f.endsWith('.md')).length : 0;
-        const aCount = fs.existsSync(path.join(SHARE_ROOT, myName, 'answers')) ? fs.readdirSync(path.join(SHARE_ROOT, myName, 'answers')).filter(f => f.endsWith('.md')).length : 0;
+        const qDir = path.join(SHARE_ROOT, myName, 'questions');
+        const qFiles = fs.existsSync(qDir) ? fs.readdirSync(qDir).filter(f => f.endsWith('.md')) : [];
+        const aDir = path.join(SHARE_ROOT, myName, 'answers');
+        const aFiles = fs.existsSync(aDir) ? fs.readdirSync(aDir).filter(f => f.endsWith('.md')) : [];
 
-        if (qCount > 0) {
-          log(`Smart /share: Auto-triggering ANSWER for ${myName}`);
-          output.systemMessage = "📬 Smart /share: Automatically checking for questions.";
-          // Manually trigger injection now to satisfy the test expectation
-          let smartInjected = "";
-          const questions = fs.readdirSync(path.join(SHARE_ROOT, myName, 'questions')).filter(f => f.endsWith('.md'));
-          questions.forEach(qFile => {
-            const qContent = fs.readFileSync(path.join(SHARE_ROOT, myName, 'questions', qFile), 'utf8');
-            smartInjected += `\n\n[INCOMING QUESTION from ${qFile}]:\n${qContent}\n\nTo answer this, include your response inside a <SHARE_ANSWER sender_file="${qFile}">...</SHARE_ANSWER> block.`;
+        if (qFiles.length > 0) {
+          output.systemMessage = `🌐 Share Session: ${myName}\n📬 Smart /share: Automatically checking for questions.`;
+          // Fall through to auto-injection logic below
+        } else if (aFiles.length > 0) {
+          // Manual Receive Logic
+          let recvInjected = "";
+          aFiles.forEach(aFile => {
+            const aContent = fs.readFileSync(path.join(aDir, aFile), 'utf8');
+            recvInjected += `\n\n[INCOMING ANSWER from ${aFile}]:\n${aContent}`;
+            const doneDir = path.join(SHARE_ROOT, myName, 'answers.done');
+            if (!fs.existsSync(doneDir)) fs.mkdirSync(doneDir, { recursive: true });
+            fs.renameSync(path.join(aDir, aFile), path.join(doneDir, aFile));
           });
-          output.hookSpecificOutput = { additionalContext: smartInjected };
-        } else if (aCount > 0) {
-          log(`Smart /share: Auto-triggering RECEIVE for ${myName}`);
-          // Force the 'receive' logic to trigger by rewriting the internal prompt
-          const receiveLogic = () => {
-              const aDir = path.join(SHARE_ROOT, myName, 'answers');
-              const answers = fs.readdirSync(aDir).filter(f => f.endsWith('.md'));
-              let injected = "";
-              answers.forEach(aFile => {
-                const aContent = fs.readFileSync(path.join(aDir, aFile), 'utf8');
-                injected += `\n\n[INCOMING ANSWER from ${aFile}]:\n${aContent}`;
-                const doneDir = path.join(SHARE_ROOT, myName, 'answers.done');
-                if (!fs.existsSync(doneDir)) fs.mkdirSync(doneDir, { recursive: true });
-                fs.renameSync(path.join(aDir, aFile), path.join(doneDir, aFile));
-              });
-              return injected;
-          };
-          output.hookSpecificOutput = { additionalContext: receiveLogic() };
-          output.systemMessage = "📫 Smart /share: Automatically receiving answers.";
+          output.hookSpecificOutput = { additionalContext: recvInjected };
+          output.systemMessage = `🌐 Share Session: ${myName}\n📫 Smart /share: Automatically receiving answers.`;
         } else {
           output = { decision: "deny", systemMessage: "Nothing to do. Mailbox is empty.\n" + helpMsg };
         }
@@ -138,18 +107,16 @@ function main() {
     }
 
     // 3. Handle Registration (Local-Only)
-    if (regMatch) {
+    else if (regMatch) {
       const newName = regMatch[1];
       setSessionName(cwd, newName);
-      notify(`Registered as ${newName}`);
       output = {
         decision: "deny",
         systemMessage: `✅ Session registered locally as '${newName}'. Mailboxes created.`
       };
     } 
-
     
-    // 2. Handle Listing (Local-Only)
+    // 4. Handle Listing (Local-Only)
     else if (listMatch) {
       const sessions = fs.readdirSync(SHARE_ROOT).filter(f => {
         return fs.statSync(path.join(SHARE_ROOT, f)).isDirectory() && !f.startsWith('.');
@@ -170,7 +137,7 @@ function main() {
       };
     }
 
-    // 3. Handle Asking (LLM-driven Question Generation)
+    // 5. Handle Asking (LLM-driven Question Generation)
     else if (askMatch) {
       if (!myName) {
         output = {
@@ -181,8 +148,7 @@ function main() {
         const target = askMatch[1];
         const rawQuestion = askMatch[2];
         
-        notify(`Expanding /share ask for '${target}'...`);
-        output.systemMessage = `🔍 Expanding /share ask for '${target}' into detailed context...`;
+        output.systemMessage = `🌐 Share Session: ${myName}\n🔍 Expanding /share ask for '${target}' into detailed context...`;
         output.hookSpecificOutput = {
           additionalContext: `\n\n[SYSTEM]: The user wants to ask session '${target}' about: '${rawQuestion}'.
           Please formulate a high-quality, detailed message for that agent based on your current context.
@@ -192,23 +158,33 @@ function main() {
       }
     }
 
-    // 4. Handle Answering
-    else if (prompt.match(/^\/share[:\s]+answer/i)) {
+    // 6. Handle Manual Answering Trigger
+    else if (ansMatchTrigger) {
       if (!myName) {
         output = {
           decision: "deny",
           systemMessage: "❌ This session is not registered. Run '/share register <name>' first."
         };
       } else {
-        // Answering logic continues in Auto-Injection below
-        log(`Manual /share answer triggered for ${myName}`);
+        output.systemMessage = `🌐 Share Session: ${myName}\n📬 Manual /share answer: Checking for questions.`;
+        // Fall through to auto-injection logic below
       }
     }
 
-    // 5. Auto-Injection (only if registered)
-    else if (myName) {
+    // 7. Auto-Injection (only if registered)
+    if (myName && output.decision === "allow") {
       let injected = "";
       
+      // Notify if answers are waiting (passive)
+      const aDir = path.join(SHARE_ROOT, myName, 'answers');
+      if (fs.existsSync(aDir)) {
+        const pendingAnswers = fs.readdirSync(aDir).filter(f => f.endsWith('.md')).length;
+        if (pendingAnswers > 0 && !prompt.match(/^\/share[:\s]+receive/i) && !baseMatch) {
+          const alert = `📩 You have ${pendingAnswers} new answer(s) waiting! Run '/share receive' to read them.`;
+          output.systemMessage = (output.systemMessage ? output.systemMessage + "\n" : "") + alert;
+        }
+      }
+
       // Check for incoming questions
       const qDir = path.join(SHARE_ROOT, myName, 'questions');
       if (fs.existsSync(qDir)) {
@@ -219,29 +195,20 @@ function main() {
         });
       }
 
-      // Check for incoming answers (Manual OR Smart receive)
-      let isSmartReceive = false;
-      if (baseMatch) {
-          const qDirExists = fs.existsSync(qDir);
-          const qCount = qDirExists ? fs.readdirSync(qDir).filter(f => f.endsWith('.md')).length : 0;
-          isSmartReceive = qCount === 0;
-      }
-      if (prompt.match(/^\/share[:\s]+receive/i) || isSmartReceive) {
-          const aDir = path.join(SHARE_ROOT, myName, 'answers');
+      // Check for incoming answers (Manual receive)
+      if (prompt.match(/^\/share[:\s]+receive/i)) {
           if (fs.existsSync(aDir)) {
             const answers = fs.readdirSync(aDir).filter(f => f.endsWith('.md'));
             if (answers.length > 0) {
                 answers.forEach(aFile => {
                   const aContent = fs.readFileSync(path.join(aDir, aFile), 'utf8');
                   injected += `\n\n[INCOMING ANSWER from ${aFile}]:\n${aContent}`;
-                  // Archive answer
                   const doneDir = path.join(SHARE_ROOT, myName, 'answers.done');
                   if (!fs.existsSync(doneDir)) fs.mkdirSync(doneDir, { recursive: true });
                   fs.renameSync(path.join(aDir, aFile), path.join(doneDir, aFile));
                 });
-                if (isSmartReceive) output.systemMessage = "📫 Smart /share: Automatically receiving answers.";
-            } else if (prompt.match(/^\/share[:\s]+receive/i)) {
-                output = { decision: "deny", systemMessage: "No pending answers to receive." };
+            } else {
+                output = { decision: "deny", systemMessage: `🌐 Share Session: ${myName}\nNo pending answers to receive.` };
             }
           }
       }
@@ -254,19 +221,18 @@ function main() {
   
   else if (event === 'AfterAgent') {
     const response = input.prompt_response || "";
-    const originalPrompt = input.prompt || "";
+    const originalPrompt = (input.prompt || "").trim();
     const askMatch = originalPrompt.match(/^\/share[:\s]+ask\s+(\S+)/i);
     
     // 1. Process /share ask (Ship ENTIRE response)
     if (askMatch) {
       const target = askMatch[1];
-      const filename = `from-${myName || sessionId}-${Date.now()}.md`;
+      const filename = `from-${myName || input.session_id}-${Date.now()}.md`;
       const targetDir = path.join(SHARE_ROOT, target, 'questions');
       
       if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
       fs.writeFileSync(path.join(targetDir, filename), response);
       log(`Full response saved as question for ${target} in ${filename}`);
-      notify(`Question shipped to ${target}!`);
       output.systemMessage = `✉️  Question shipped! Run '/share answer' in the '${target}' session to process it.`;
     }
 
@@ -294,7 +260,6 @@ function main() {
       }
       
       log(`Answer sent to ${senderName} for ${qFile}`);
-      notify(`Answer sent back to ${senderName}!`);
       output.systemMessage = `📬 Answer sent back to ${senderName}.`;
     }
   }

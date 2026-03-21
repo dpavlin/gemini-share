@@ -54,9 +54,7 @@ function main() {
   const myName = getSessionName(cwd);
   let output = { decision: "allow" };
 
-  if (myName) {
-    output.systemMessage = `🌐 Share Session: ${myName}`;
-  }
+  output.systemMessage = myName ? `🌐 Share Session: ${myName}` : `👤 Share System: Active (Unregistered)`;
 
   log(`Event: ${event} | CWD: ${cwd} | RegisteredName: ${myName}`);
 

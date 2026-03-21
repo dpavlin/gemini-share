@@ -54,6 +54,10 @@ function main() {
   const myName = getSessionName(cwd);
   let output = { decision: "allow" };
 
+  if (myName) {
+    output.systemMessage = `🌐 Share Session: ${myName}`;
+  }
+
   log(`Event: ${event} | CWD: ${cwd} | RegisteredName: ${myName}`);
 
   if (event === 'BeforeAgent') {

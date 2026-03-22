@@ -23,20 +23,25 @@ function getSessionName(cwd) {
 }
 
 function setSessionName(cwd, name) {
+  // Sanitize name: only allow alphanumeric, dash, and underscore
+  const safeName = name.replace(/[^a-zA-Z0-9-_]/g, '');
+  if (!safeName) return false;
+
   const geminiDir = path.join(cwd, '.gemini');
   if (!fs.existsSync(geminiDir)) fs.mkdirSync(geminiDir, { recursive: true });
-  fs.writeFileSync(path.join(geminiDir, 'share.name'), name);
+  fs.writeFileSync(path.join(geminiDir, 'share.name'), safeName);
   
   // Create global mailbox dirs
-  const qDir = path.join(SHARE_ROOT, name, 'questions');
-  const aDir = path.join(SHARE_ROOT, name, 'answers');
-  const qDoneDir = path.join(SHARE_ROOT, name, 'questions.done');
-  const aDoneDir = path.join(SHARE_ROOT, name, 'answers.done');
+  const qDir = path.join(SHARE_ROOT, safeName, 'questions');
+  const aDir = path.join(SHARE_ROOT, safeName, 'answers');
+  const qDoneDir = path.join(SHARE_ROOT, safeName, 'questions.done');
+  const aDoneDir = path.join(SHARE_ROOT, safeName, 'answers.done');
   
   if (!fs.existsSync(qDir)) fs.mkdirSync(qDir, { recursive: true });
   if (!fs.existsSync(aDir)) fs.mkdirSync(aDir, { recursive: true });
   if (!fs.existsSync(qDoneDir)) fs.mkdirSync(qDoneDir, { recursive: true });
   if (!fs.existsSync(aDoneDir)) fs.mkdirSync(aDoneDir, { recursive: true });
+  return true;
 }
 
 function main() {
@@ -109,11 +114,20 @@ function main() {
     // 3. Handle Registration (Local-Only)
     else if (regMatch) {
       const newName = regMatch[1];
-      setSessionName(cwd, newName);
-      output = {
-        decision: "deny",
-        systemMessage: `✅ Session registered locally as '${newName}'. Mailboxes created.`
-      };
+      const success = setSessionName(cwd, newName);
+      if (success) {
+        // Re-read sanitized name from file for display
+        const savedName = getSessionName(cwd);
+        output = {
+          decision: "deny",
+          systemMessage: `✅ Session registered locally as '${savedName}'. Mailboxes created.`
+        };
+      } else {
+        output = {
+          decision: "deny",
+          systemMessage: `❌ Invalid session name. Please use only alphanumeric characters, dashes, and underscores.`
+        };
+      }
     } 
     
     // 4. Handle Listing (Local-Only)
@@ -145,16 +159,21 @@ function main() {
           systemMessage: "❌ This session is not registered. Run '/share register <name>' first."
         };
       } else {
-        const target = askMatch[1];
+        const rawTarget = askMatch[1];
+        const target = path.basename(rawTarget).replace(/[^a-zA-Z0-9-_]/g, '');
         const rawQuestion = askMatch[2];
         
-        output.systemMessage = `🌐 Share Session: ${myName}\n🔍 Expanding /share ask for '${target}' into detailed context...`;
-        output.hookSpecificOutput = {
-          additionalContext: `\n\n[SYSTEM]: The user wants to ask session '${target}' about: '${rawQuestion}'.
-          Please formulate a high-quality, detailed message for that agent based on your current context.
-          Write your message as if you are speaking directly to another senior engineer.
-          Include all necessary technical details (MACs, IPs, symptoms) to allow them to help.`
-        };
+        if (!target) {
+            output = { decision: "deny", systemMessage: "❌ Invalid target session name." };
+        } else {
+            output.systemMessage = `🌐 Share Session: ${myName}\n🔍 Expanding /share ask for '${target}' into detailed context...`;
+            output.hookSpecificOutput = {
+              additionalContext: `\n\n[SYSTEM]: The user wants to ask session '${target}' about: '${rawQuestion}'.
+              Please formulate a high-quality, detailed message for that agent based on your current context.
+              Write your message as if you are speaking directly to another senior engineer.
+              Include all necessary technical details (MACs, IPs, symptoms) to allow them to help.`
+            };
+        }
       }
     }
 
@@ -166,8 +185,14 @@ function main() {
           systemMessage: "❌ This session is not registered. Run '/share register <name>' first."
         };
       } else {
-        output.systemMessage = `🌐 Share Session: ${myName}\n📬 Manual /share answer: Checking for questions.`;
-        // Fall through to auto-injection logic below
+        const qDir = path.join(SHARE_ROOT, myName, 'questions');
+        const qFiles = fs.existsSync(qDir) ? fs.readdirSync(qDir).filter(f => f.endsWith('.md')) : [];
+        if (qFiles.length === 0) {
+          output = { decision: "deny", systemMessage: `🌐 Share Session: ${myName}\nNo questions to answer.` };
+        } else {
+          output.systemMessage = `🌐 Share Session: ${myName}\n📬 Manual /share answer: Checking for questions.`;
+          // Fall through to auto-injection logic below
+        }
       }
     }
 
@@ -214,7 +239,8 @@ function main() {
       }
 
       if (injected) {
-        output.hookSpecificOutput = { additionalContext: injected };
+        if (!output.hookSpecificOutput) output.hookSpecificOutput = {};
+        output.hookSpecificOutput.additionalContext = (output.hookSpecificOutput.additionalContext || "") + injected;
       }
     }
   } 
@@ -226,41 +252,51 @@ function main() {
     
     // 1. Process /share ask (Ship ENTIRE response)
     if (askMatch) {
-      const target = askMatch[1];
-      const filename = `from-${myName || input.session_id}-${Date.now()}.md`;
-      const targetDir = path.join(SHARE_ROOT, target, 'questions');
+      const rawTarget = askMatch[1];
+      const target = path.basename(rawTarget).replace(/[^a-zA-Z0-9-_]/g, '');
       
-      if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
-      fs.writeFileSync(path.join(targetDir, filename), response);
-      log(`Full response saved as question for ${target} in ${filename}`);
-      output.systemMessage = `✉️  Question shipped! Run '/share answer' in the '${target}' session to process it.`;
+      if (target) {
+          const filename = `from-${myName || input.session_id}-${Date.now()}.md`;
+          const targetDir = path.join(SHARE_ROOT, target, 'questions');
+          
+          if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
+          fs.writeFileSync(path.join(targetDir, filename), response);
+          log(`Full response saved as question for ${target} in ${filename}`);
+          output.systemMessage = `✉️  Question shipped! Run '/share answer' in the '${target}' session to process it.`;
+      }
     }
 
     // 2. Process <SHARE_ANSWER> (Keep this for answering loop)
     const ansMatch = response.match(/<SHARE_ANSWER sender_file="([^"]+)">([\s\S]*?)<\/SHARE_ANSWER>/);
     if (ansMatch) {
-      const qFile = ansMatch[1];
+      const qFile = path.basename(ansMatch[1]); // Path Traversal Protection
       const answer = ansMatch[2].trim();
       
       // Extract sender name from filename "from-<name>-<ts>.md"
       const senderNameMatch = qFile.match(/^from-(.*?)-\d+\.md$/);
-      const senderName = senderNameMatch ? senderNameMatch[1] : 'unknown';
+      const senderNameRaw = senderNameMatch ? senderNameMatch[1] : 'unknown';
+      const senderName = path.basename(senderNameRaw).replace(/[^a-zA-Z0-9-_]/g, '');
       
-      const targetDir = path.join(SHARE_ROOT, senderName, 'answers');
-      if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
-      
-      fs.writeFileSync(path.join(targetDir, `reply-to-${qFile}`), answer);
-      
-      // Archive the original question
-      const qDoneDir = path.join(SHARE_ROOT, myName, 'questions.done');
-      if (!fs.existsSync(qDoneDir)) fs.mkdirSync(qDoneDir, { recursive: true });
-      const qPath = path.join(SHARE_ROOT, myName, 'questions', qFile);
-      if (fs.existsSync(qPath)) {
-        fs.renameSync(qPath, path.join(qDoneDir, qFile));
+      if (senderName) {
+          const qPath = path.join(SHARE_ROOT, myName, 'questions', qFile);
+          
+          if (fs.existsSync(qPath)) {
+              const targetDir = path.join(SHARE_ROOT, senderName, 'answers');
+              if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
+              
+              fs.writeFileSync(path.join(targetDir, `reply-to-${qFile}`), answer);
+              
+              // Archive the original question
+              const qDoneDir = path.join(SHARE_ROOT, myName, 'questions.done');
+              if (!fs.existsSync(qDoneDir)) fs.mkdirSync(qDoneDir, { recursive: true });
+              fs.renameSync(qPath, path.join(qDoneDir, qFile));
+              
+              log(`Answer sent to ${senderName} for ${qFile}`);
+              output.systemMessage = `📬 Answer sent back to ${senderName}.`;
+          } else {
+              log(`CRITICAL: Attempted to answer non-existent question file: ${qFile}`);
+          }
       }
-      
-      log(`Answer sent to ${senderName} for ${qFile}`);
-      output.systemMessage = `📬 Answer sent back to ${senderName}.`;
     }
   }
 

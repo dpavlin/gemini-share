@@ -325,6 +325,120 @@ describe("8. /share list Detailed Accuracy", () => {
   });
 });
 
+describe("9. Regressions & Refinements", () => {
+  it("Denies '/share answer' if no questions are waiting", () => {
+    setRegisteredName('empty-tester');
+    const { json } = runHook({ prompt: "/share answer" });
+    expect(json.decision).toBe("deny");
+    expect(json.systemMessage).toInclude("No questions to answer");
+  });
+
+  it("Appends to additionalContext instead of overwriting", () => {
+    setRegisteredName('append-tester');
+    const qDir = path.join(TEST_SHARE_ROOT, 'append-tester', 'questions');
+    fs.mkdirSync(qDir, { recursive: true });
+    fs.writeFileSync(path.join(qDir, 'q1.md'), 'Question 1');
+
+    const { json } = runHook({ 
+      prompt: "/share ask target something",
+      // Section 5 should set the first part, Section 7 should append the question.
+    });
+
+    expect(json.decision).toBe("allow");
+    expect(json.hookSpecificOutput.additionalContext).toInclude("The user wants to ask session 'target'");
+    expect(json.hookSpecificOutput.additionalContext).toInclude("[INCOMING QUESTION from q1.md]");
+  });
+});
+
+describe("10. Security & Sanitization", () => {
+  it("Sanitizes session names during registration", () => {
+    const { json } = runHook({ prompt: "/share register My@Session!!Name" });
+    expect(json.systemMessage).toInclude("MySessionName");
+  });
+
+  it("Rejects registration with empty sanitized name", () => {
+    const { json } = runHook({ prompt: "/share register @#$%" });
+    expect(json.systemMessage).toInclude("Invalid session name");
+  });
+
+  it("Protects /share ask target from path traversal", () => {
+    setRegisteredName('safe-asker');
+    const { json } = runHook({ prompt: "/share ask ../../../etc/passwd what?" });
+    // path.basename('../../../etc/passwd') -> 'passwd'
+    expect(json.systemMessage).toInclude("ask for 'passwd'");
+  });
+
+  it("Protects <SHARE_ANSWER> sender_file from path traversal", () => {
+    setRegisteredName('defender');
+    // Ensure the "malicious" target dir doesn't get created
+    const maliciousDir = path.join(TEST_SHARE_ROOT, 'etc');
+    
+    const { json } = runHook({
+      hook_event_name: 'AfterAgent',
+      prompt_response: '<SHARE_ANSWER sender_file="../../../etc/passwd">malicious</SHARE_ANSWER>'
+    });
+
+    expect(fs.existsSync(maliciousDir)).toBe(false);
+  });
+
+  it("Handles answering a non-existent file gracefully", () => {
+    setRegisteredName('graceful-tester');
+    const { json } = runHook({
+      hook_event_name: 'AfterAgent',
+      prompt_response: '<SHARE_ANSWER sender_file="missing.md">content</SHARE_ANSWER>'
+    });
+    // Should not crash, systemMessage shouldn't confirm delivery
+    expect(json.systemMessage).toNotInclude("Answer sent back");
+  });
+});
+
+describe("11. Advanced Edge Cases", () => {
+  it("Ignores files in .done directories for Smart /share", () => {
+    setRegisteredName('done-tester');
+    const qDoneDir = path.join(TEST_SHARE_ROOT, 'done-tester', 'questions.done');
+    fs.mkdirSync(qDoneDir, { recursive: true });
+    fs.writeFileSync(path.join(qDoneDir, 'old.md'), 'old');
+
+    const { json } = runHook({ prompt: "/share" });
+    expect(json.systemMessage).toInclude("Nothing to do");
+  });
+
+  it("Handles empty question files gracefully", () => {
+    setRegisteredName('empty-file-tester');
+    const qDir = path.join(TEST_SHARE_ROOT, 'empty-file-tester', 'questions');
+    fs.mkdirSync(qDir, { recursive: true });
+    fs.writeFileSync(path.join(qDir, 'empty.md'), ''); // Zero bytes
+
+    const { json } = runHook({ prompt: "/share" });
+    expect(json.hookSpecificOutput.additionalContext).toInclude("[INCOMING QUESTION from empty.md]");
+    expect(json.hookSpecificOutput.additionalContext).toInclude("\n\n\nTo answer this");
+  });
+
+  it("Rejects '/share ask target' with no question text", () => {
+    setRegisteredName('ask-tester');
+    const { json } = runHook({ prompt: "/share ask target" });
+    // Should trigger the "Invalid /share command" or help because regex `(\S+)\s+([\s\S]*)` won't match
+    expect(json.systemMessage).toInclude("Help:");
+  });
+
+  it("Merges multiple signals into additionalContext (Answer Alert + Incoming Question)", () => {
+    setRegisteredName('multi-tester');
+    const qDir = path.join(TEST_SHARE_ROOT, 'multi-tester', 'questions');
+    const aDir = path.join(TEST_SHARE_ROOT, 'multi-tester', 'answers');
+    fs.mkdirSync(qDir, { recursive: true });
+    fs.mkdirSync(aDir, { recursive: true });
+    fs.writeFileSync(path.join(qDir, 'q.md'), 'question');
+    fs.writeFileSync(path.join(aDir, 'a.md'), 'answer');
+
+    const { json } = runHook({ prompt: "regular prompt" });
+    
+    // 1. systemMessage should contain the Alert
+    expect(json.systemMessage).toInclude("1 new answer(s) waiting");
+    // 2. additionalContext should contain the Question
+    expect(json.hookSpecificOutput.additionalContext).toInclude("[INCOMING QUESTION");
+  });
+});
+
 // --- Execution & Reporting ---
 
 console.log(`\n============================`);

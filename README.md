@@ -53,6 +53,3 @@ This extension includes a robust regression test suite that uses isolated tempor
 ```bash
 npm test
 ```
-
-**Debug logs:**
-Hook activity is logged to `stderr` with the `[DEBUG SHARE]` prefix and colorized `󰙒` status icons.
